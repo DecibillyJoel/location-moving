@@ -27,6 +27,11 @@ PITTSBURGH = {
     "pharmacy_walk_m": 400.0,
     "transit_walk_m": 240.0,
     "transit_freq": 20.0,
+    "fmr_1br": 1146.0,
+    "fmr_2br": 1389.0,
+    "fmr_year": "2027",
+    "cost_index": 98.0,
+    "cost_level": "msa",
 }
 
 
@@ -39,16 +44,18 @@ class CliTests(unittest.TestCase):
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
-        self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1200 / (2 * 936)), places=1)
+        self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1146 / (2 * 936)), places=1)
+        self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
         self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
         self.assertAlmostEqual(r["commutability_score"], 100.0, places=1)
         expected = (
             0.12 * r["walkability_score"]
             + 0.15 * r["amenities_score"]
             + 0.15 * r["commutability_score"]
+            + 0.15 * r["cost_of_living_score"]
             + 0.18 * r["crime_score"]
             + 0.25 * r["rent_score"]
-        ) / 0.85
+        )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
 
@@ -101,6 +108,43 @@ class CliTests(unittest.TestCase):
         rows = build_rank_rows([dict(PITTSBURGH, transit_freq=None)], wage=18, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["commutability_score"], 100.0, places=1)
         self.assertFalse(rows[0]["partial"])
+
+    def test_rank_marks_missing_cost_as_partial(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([dict(PITTSBURGH, cost_index=None, cost_level=None)], wage=18, hours=40, rent_share=0.30)
+        self.assertTrue(rows[0]["partial"])
+        self.assertIsNone(rows[0]["cost_of_living_score"])
+
+    def test_rank_marks_missing_fmr_as_partial(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=None)], wage=18, hours=40, rent_share=0.30)
+        self.assertTrue(rows[0]["partial"])
+        self.assertIsNone(rows[0]["rent_score"])
+
+    def test_extra_sources_write_rows_and_continue_on_failure(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            with mock.patch.object(cli.hud, "fetch_state_fmr", return_value=[
+                {"county_fips": "42003", "state": "PA", "fmr_1br": 1146.0, "fmr_2br": 1389.0, "year": "2027"}
+            ]), mock.patch.object(cli.cbsa, "fetch_counties", side_effect=RuntimeError("boom")), mock.patch.object(
+                cli.bea, "fetch_rpp_parts", return_value=[
+                    {"geo_fips": "38300", "level": "msa", "name": "Pittsburgh, PA", "goods": 95.0, "utilities": 100.0, "services_other": 99.0, "year": "2024"}
+                ]
+            ):
+                cli._fetch_extra_sources(conn, ["PA"], "BEAKEY", Path(d) / "list1_2023.xlsx", "2026-12-27")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM fmr").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM rpp_parts").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM county_cbsa").fetchone()[0], 0)
+            self.assertEqual(store.last_fetch(conn, "hud", "PA"), "2026-12-27")
+            self.assertEqual(store.last_fetch(conn, "rpp_parts", "us"), "2026-12-27")
 
     def test_access_command_writes_rows(self):
         import tempfile

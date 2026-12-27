@@ -8,12 +8,13 @@ from datetime import date
 from pathlib import Path
 
 from tool import coast, keys, report, score, store
-from tool.sources import bea, census, county, crime, osm, walkability
+from tool.sources import bea, cbsa, census, county, crime, hud, osm, walkability
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
 DEFAULT_GAZETTEER = ROOT / "data" / "gazetteer.csv"
 DEFAULT_OSM_DIR = ROOT / "data" / "osm"
+DEFAULT_CBSA = ROOT / "data" / "list1_2023.xlsx"
 
 STATE_NAMES = {
     "CT": "Connecticut",
@@ -51,9 +52,11 @@ def build_rank_rows(
     for place in places:
         record = dict(place)
         walk = record.get("nat_walk_ind")
-        rent = record.get("median_rent")
+        rent = record.get("fmr_1br")
         rate = record.get("violent_rate")
         lat, lon = record.get("lat"), record.get("lon")
+        cost_index = record.get("cost_index")
+        cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
         km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
         has_access = record.get("coffee") is not None
         amenities = score.amenity_score(record) if has_access else None
@@ -72,6 +75,7 @@ def build_rank_rows(
             "walkability": score.walkability_score(walk) if walk is not None else None,
             "amenities": amenities,
             "commutability": commutability,
+            "cost_of_living": cost_score,
             "crime": score.crime_score(rate) if rate is not None else None,
             "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
             "coast": score.coast_score(km) if km is not None else None,
@@ -83,12 +87,16 @@ def build_rank_rows(
                 "name": record.get("name"),
                 "state": record.get("state"),
                 "population": record.get("population"),
-                "median_rent": rent,
+                "median_rent": record.get("median_rent"),
                 "median_income": record.get("median_income"),
+                "fmr_1br": record.get("fmr_1br"),
+                "fmr_2br": record.get("fmr_2br"),
                 "nat_walk_ind": walk,
                 "violent_rate": rate,
                 "crime_scope": record.get("crime_scope"),
                 "coast_km": round(km, 1) if km is not None else None,
+                "cost_index": cost_index,
+                "cost_level": record.get("cost_level"),
                 "coffee": record.get("coffee"),
                 "food_drink": record.get("food_drink"),
                 "shops": record.get("shops"),
@@ -103,6 +111,7 @@ def build_rank_rows(
                 "walkability_score": round(sub["walkability"], 1) if sub["walkability"] is not None else None,
                 "amenities_score": round(amenities, 1) if amenities is not None else None,
                 "commutability_score": round(commutability, 1) if commutability is not None else None,
+                "cost_of_living_score": round(cost_score, 1) if cost_score is not None else None,
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
@@ -216,11 +225,41 @@ def cmd_fetch(args) -> int:
         rpp = bea.fetch_state_rpp(bea_key)
     except RuntimeError as exc:
         print(f"warning: BEA skipped: {exc}")
-        return 0
-    store.upsert(conn, "bea_rpp", rpp, ("state",))
-    store.log_fetch(conn, "bea", "states", today)
-    print(f"bea: {len(rpp)} states")
+    else:
+        store.upsert(conn, "bea_rpp", rpp, ("state",))
+        store.log_fetch(conn, "bea", "states", today)
+        print(f"bea: {len(rpp)} states")
+    _fetch_extra_sources(conn, _states(args.states), bea_key, Path(args.cbsa), today)
     return 0
+
+
+def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
+    hud_key = keys.require_key("HUDUSER_API_KEY")
+    for state in states:
+        try:
+            rows = hud.fetch_state_fmr(state, hud_key)
+        except RuntimeError as exc:
+            print(f"warning: HUD FMR skipped for {state}: {exc}")
+            continue
+        store.upsert(conn, "fmr", rows, ("county_fips",))
+        store.log_fetch(conn, "hud", state, today)
+        print(f"hud {state}: {len(rows)} counties")
+    try:
+        rows = cbsa.fetch_counties(cbsa_path)
+    except RuntimeError as exc:
+        print(f"warning: CBSA crosswalk skipped: {exc}")
+    else:
+        store.upsert(conn, "county_cbsa", rows, ("county_fips",))
+        store.log_fetch(conn, "cbsa", "us", today)
+        print(f"cbsa: {len(rows)} counties")
+    try:
+        rows = bea.fetch_rpp_parts(bea_key, list(census.STATE_FIPS.values()))
+    except RuntimeError as exc:
+        print(f"warning: BEA RPP parts skipped: {exc}")
+    else:
+        store.upsert(conn, "rpp_parts", rows, ("level", "geo_fips"))
+        store.log_fetch(conn, "rpp_parts", "us", today)
+        print(f"rpp_parts: {len(rows)} rows")
 
 
 def cmd_access(args) -> int:
@@ -274,6 +313,12 @@ def cmd_show(args) -> int:
         print(row["name"])
         print(f"  population: {row['population']}  (ACS {row['acs_year']})")
         print(f"  median gross rent: {row['median_rent']}")
+        county_fips = row["block_group"][:5] if row.get("block_group") else None
+        print(
+            f"  HUD FMR: 1BR={_raw(row['fmr_1br'])} 2BR={_raw(row['fmr_2br'])} "
+            f"(county {_raw(county_fips)}, year {_raw(row['fmr_year'])})"
+        )
+        print(f"  BEA price level: {_raw(row['cost_index'])} ({_raw(row['cost_level'])})")
         print(f"  median household income: {row['median_income']}")
         print(f"  walkability index: {row['nat_walk_ind']}  (block group {row['block_group']})")
         print(
@@ -312,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--gazetteer", default=str(DEFAULT_GAZETTEER))
     p_fetch.add_argument("--crime-year", type=int, default=2024)
     p_fetch.add_argument("--min-pop", type=int, default=2000)
+    p_fetch.add_argument("--cbsa", default=str(DEFAULT_CBSA))
     p_fetch.set_defaults(func=cmd_fetch)
 
     p_access = sub.add_parser(
