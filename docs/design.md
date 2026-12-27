@@ -1,0 +1,77 @@
+# Relocation Screener Design
+
+## Intent
+
+The tool ranks US places for one renter. The renter wants low rent, high walkability, low violent crime, and a spot near the east coast. Georgia and Pennsylvania come first. Every rank must show the numbers and their sources.
+
+## Goals
+
+- Fetch four free public sources and cache them in one SQLite file.
+- Filter by a rent cap and a population floor.
+- Score and rank the rest on walkability, violent crime, rent, and coast distance.
+- Show the raw value, source, and data year for one place.
+
+## Non-goals
+
+- No web UI, server, or map.
+- No listing search.
+- No schools, climate, or taxes.
+- No neighborhood detail. One row is one Census place.
+
+## Constraints
+
+- Python 3.11 or later. The standard library plus `requests`.
+- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, and `FBI_API_KEY`.
+- The tool reads keys from the environment. It never prints them.
+- A test must not call a live API. Tests pass a fake HTTP function.
+- The tool caches each source in SQLite with a fetch date.
+
+## User decisions
+
+- States: GA and PA first. Add other states by flag later.
+- Coast: a weight, not a filter.
+- Budget: one renter, $16 to $20 per hour. Default wage $18 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($936 per month).
+- No commute anchor. The job is remote.
+- Move date: open.
+
+## Approaches
+
+- Chosen: a local Python pipeline into SQLite with a small CLI.
+- Rejected: live API calls on every run. It is slower and hits rate limits.
+- Rejected: run `mapstack-us`. It is city level only, has 0 stars, and cannot add our weights or rent cap.
+
+## Data sources (checked live 2026-12-27)
+
+1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, and median household income.
+2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
+3. EPA National Walkability Index. Keyless ArcGIS point query at the place centroid. Gives `NatWalkInd` from 1 to 20.
+4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
+5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
+
+## Matching rules
+
+- Agency to place: keep agency types City, Town, Borough, Township, and Village. Match the first word of the agency name to the first word of the place name. Pick the nearest match by coordinates. If no name match exists, use the nearest city-type agency within 10 km. If none exists, the crime value is null.
+- Coast distance: the minimum great-circle distance from the place centroid to a fixed list of east-coast and Gulf reference points in `tool/coast.py`.
+
+## Scoring
+
+Each metric gives a score from 0 to 100. Higher is better.
+
+- Walkability: `(NatWalkInd - 1) / 19 * 100`.
+- Violent crime: `100 * (1 - rate / 800)`, clamped to 0 to 100. A rate of 800 per 100,000 or more gives 0.
+- Rent: `100 * (1 - rent / (2 * rent_cap))`, clamped to 0 to 100. Rent at the cap gives 50.
+- Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
+- Total: weighted sum. Defaults are walkability 0.35, violent crime 0.30, rent 0.25, coast 0.10.
+
+## Limits
+
+- A place centroid is one point. Large or odd-shaped places get one walkability value.
+- A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
+- The EPA index uses 2019 and 2020 block groups.
+- Coast distance uses fixed reference points. It is approximate.
+- BEA gives a state price level only. It goes in the output as context and does not enter the score.
+
+## Open items for the builder
+
+- Confirm the BEA `SARPP` line code and table name against the live API on first fetch.
+- Pick the latest year that has crime data for most agencies. Default to 2024.
