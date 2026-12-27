@@ -59,10 +59,12 @@ def _get_rows(params: dict, key: str, http, sleep, attempts: int = 5) -> list[di
         "ResultFormat": "JSON",
         **params,
     }
+    last_status = None
     for _ in range(attempts):
         response = http(URL, params=query, timeout=120)
         status = getattr(response, "status_code", 200)
         if status >= 500:
+            last_status = status
             sleep(2)
             continue
         try:
@@ -76,8 +78,9 @@ def _get_rows(params: dict, key: str, http, sleep, attempts: int = 5) -> list[di
             raise RuntimeError(f"BEA API error: {error}")
         if isinstance(results, dict):
             return results.get("Data") or []
+        last_status = status
         sleep(2)
-    raise RuntimeError("BEA API request failed: empty response")
+    raise RuntimeError(f"BEA API request failed after {attempts} attempts: HTTP {last_status}")
 
 
 def fetch_rpp_parts(

@@ -242,7 +242,7 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
         for state in states:
             try:
                 rows = hud.fetch_state_fmr(state, hud_key)
-            except RuntimeError as exc:
+            except Exception as exc:
                 print(f"warning: HUD FMR skipped for {state}: {exc}")
                 continue
             store.upsert(conn, "fmr", rows, ("county_fips",))
@@ -250,7 +250,7 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
             print(f"hud {state}: {len(rows)} counties")
     try:
         rows = cbsa.fetch_counties(cbsa_path)
-    except RuntimeError as exc:
+    except Exception as exc:
         print(f"warning: CBSA crosswalk skipped: {exc}")
     else:
         store.upsert(conn, "county_cbsa", rows, ("county_fips",))
@@ -258,7 +258,7 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
         print(f"cbsa: {len(rows)} counties")
     try:
         rows = bea.fetch_rpp_parts(bea_key, list(census.STATE_FIPS.values()))
-    except RuntimeError as exc:
+    except Exception as exc:
         print(f"warning: BEA RPP parts skipped: {exc}")
     else:
         store.upsert(conn, "rpp_parts", rows, ("level", "geo_fips"))

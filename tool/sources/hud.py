@@ -7,7 +7,12 @@ URL = "https://www.huduser.gov/hudapi/public/fmr/statedata/{state}"
 
 
 def _money(value) -> float | None:
-    return float(value) if value is not None else None
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace(",", ""))
+    except ValueError:
+        return None
 
 
 def fetch_state_fmr(state: str, key: str, http=requests.get) -> list[dict]:

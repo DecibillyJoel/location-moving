@@ -61,3 +61,16 @@ class HudTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             hud.fetch_state_fmr("PA", "SECRET", http=http)
         self.assertNotIn("SECRET", str(ctx.exception))
+
+    def test_fetch_state_fmr_treats_non_numeric_money_as_none(self):
+        payload = {
+            "data": {
+                "year": "2027",
+                "counties": [
+                    {"fips_code": "4200399999", "One-Bedroom": "N/A", "Two-Bedroom": ""},
+                ],
+            }
+        }
+        rows = hud.fetch_state_fmr("PA", "KEY", http=lambda url, headers=None, timeout=None: FakeResponse(payload))
+        self.assertIsNone(rows[0]["fmr_1br"])
+        self.assertIsNone(rows[0]["fmr_2br"])

@@ -123,3 +123,12 @@ class BeaErrorTests(unittest.TestCase):
         self.assertIn(("msa", "12060"), by_key)
         self.assertIn(("state", "13000"), by_key)
         self.assertNotIn(("portion", "13999"), by_key)
+
+
+    def test_rpp_parts_error_names_last_http_status(self):
+        def http(url, params=None, timeout=None):
+            return FakeResponse({}, status_code=503)
+
+        with self.assertRaises(RuntimeError) as ctx:
+            bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
+        self.assertIn("503", str(ctx.exception))

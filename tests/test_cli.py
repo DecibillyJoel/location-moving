@@ -134,7 +134,7 @@ class CliTests(unittest.TestCase):
             conn = store.connect(Path(d) / "t.sqlite")
             with mock.patch.object(cli.hud, "fetch_state_fmr", return_value=[
                 {"county_fips": "42003", "state": "PA", "fmr_1br": 1146.0, "fmr_2br": 1389.0, "year": "2027"}
-            ]), mock.patch.object(cli.cbsa, "fetch_counties", side_effect=RuntimeError("boom")), mock.patch.object(
+            ]), mock.patch.object(cli.cbsa, "fetch_counties", side_effect=__import__("requests").HTTPError("503 Server Error")), mock.patch.object(
                 cli.bea, "fetch_rpp_parts", return_value=[
                     {"geo_fips": "38300", "level": "msa", "name": "Pittsburgh, PA", "goods": 95.0, "utilities": 100.0, "services_other": 99.0, "year": "2024"}
                 ]
