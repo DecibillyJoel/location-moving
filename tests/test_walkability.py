@@ -32,7 +32,11 @@ def params_state(http, state_fips):
 class WalkabilityTests(unittest.TestCase):
     def test_fetch_state_block_groups_returns_scores(self):
         payload = {"features": [feature("420030201005", 16.33), feature("420030201006", 8.0)]}
-        got = walkability.fetch_state_block_groups("42", http=lambda *a, **k: FakeResponse(payload))
+
+        def http(url, params=None, timeout=None):
+            return FakeResponse(payload if params["resultOffset"] == 0 else {"features": []})
+
+        got = walkability.fetch_state_block_groups("42", http=http, workers=2)
         self.assertEqual(
             got,
             [
@@ -60,7 +64,11 @@ class WalkabilityTests(unittest.TestCase):
 
     def test_fetch_state_block_groups_skips_missing_score(self):
         payload = {"features": [feature("420030201005", None)]}
-        got = walkability.fetch_state_block_groups("42", http=lambda *a, **k: FakeResponse(payload))
+
+        def http(url, params=None, timeout=None):
+            return FakeResponse(payload if params["resultOffset"] == 0 else {"features": []})
+
+        got = walkability.fetch_state_block_groups("42", http=http, workers=2)
         self.assertEqual(got, [])
 
     def test_fetch_state_block_groups_raises_on_api_error(self):
