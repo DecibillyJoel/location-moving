@@ -10,7 +10,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 - Fetch four free public sources and cache them in one SQLite file.
 - Filter by a rent cap and a population floor.
-- Score and rank the rest on walkability, violent crime, rent, and coast distance.
+- Score and rank the rest on walkability, amenities, commutability, violent crime, rent, and coast distance.
 - Show the raw value, source, and data year for one place.
 
 ## Non-goals
@@ -35,6 +35,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Budget: one renter, $16 to $20 per hour. Default wage $18 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($936 per month).
 - No commute anchor. The job is remote.
 - Move date: open.
+- Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability. Weights: amenities 0.18, commutability 0.18, walkability 0.14, crime 0.20, rent 0.30, coast 0.00.
 
 ## Approaches
 
@@ -46,10 +47,11 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, and median household income.
 2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
-3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group.
+3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd,D4A,D4C&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group. `D4A` is the distance in meters to the nearest transit stop. `D4C` is the weekday 7 to 9 am transit frequency near the block group. EPA marks missing values with a negative sentinel. The tool stores those as `NULL`.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
 5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
 6. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Census2010_Current`, `format=json`. Gives the county name and the 2010 Census block. The first 12 digits of the block GEOID are the 2010 block group for the walkability lookup. The EPA walkability `GEOID20` value is the 2010 block group code.
+7. OpenStreetMap state extract from Geofabrik. Keyless file: `https://download.geofabrik.de/north-america/us/{slug}-latest.osm.pbf`. The tool downloads the file to `data/osm/` and parses it with pyosmium. It gives points of interest, walkable roads, and transit stops. The walk rules are 4.8 km/h, 1600 m reach, and a 150 m snap from the place centroid to a road node.
 
 ## Matching rules
 
@@ -66,11 +68,13 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 Each metric gives a score from 0 to 100. Higher is better.
 
 - Walkability: `(NatWalkInd - 1) / 19 * 100`.
+- Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
+- Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
 - Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
 - Rent: `100 * (1 - rent / (2 * rent_cap))`, clamped to 0 to 100. Rent at the cap gives 50.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Total: weighted sum. Defaults are walkability 0.35, violent crime 0.25, rent 0.40, coast 0.00.
-- A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency.
+- Total: weighted sum. Defaults are amenities 0.18, commutability 0.18, walkability 0.14, violent crime 0.20, rent 0.30, coast 0.00.
+- A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
 ## Limits
@@ -83,6 +87,10 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Coast distance uses fixed reference points. It is approximate.
 - BEA gives a state price level only. It goes in the output as context and does not enter the score.
 - A place that spans several counties uses the first county from the Census Geocoder.
+- OpenStreetMap coverage varies. A small town can have fewer mapped shops than real shops.
+- A place with no road node within 150 m of its centroid gets no amenities and no commutability value.
+- The tool reads one state extract at a time. A place near a state border loses roads and points of interest in the neighbor state.
+- EPA `D4A` is shown only. EPA `D4C` is a 2019 block-group value for weekday morning service.
 
 ## Open items for the builder
 
