@@ -3,3 +3,4 @@ data/gazetteer.csv
 __pycache__/
 *.pyc
 .venv/
+data/osm/
