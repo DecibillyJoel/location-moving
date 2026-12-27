@@ -53,6 +53,31 @@ class OsmTests(unittest.TestCase):
             self.assertEqual(seen["url"], osm.BASE_URL + "/delaware-latest.osm.pbf")
             self.assertEqual(list(Path(d).iterdir()), [path])
 
+    def test_ensure_extract_downloads_missing_or_empty_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+
+            def http(url, stream=True, timeout=None):
+                calls.append(url)
+                return FakeResponse([b"data"])
+
+            path = osm.ensure_extract("DE", Path(d), http=http)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(path.read_bytes(), b"data")
+            osm.ensure_extract("DE", Path(d), http=http)
+            self.assertEqual(len(calls), 1)
+            path.write_bytes(b"")
+            osm.ensure_extract("DE", Path(d), http=http)
+            self.assertEqual(len(calls), 2)
+
+    def test_load_extract_raises_clear_error_on_bad_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "bad.osm.pbf"
+            path.write_bytes(b"not an osm file")
+            with self.assertRaises(RuntimeError) as ctx:
+                osm.load_extract(path)
+            self.assertIn("Delete the file", str(ctx.exception))
+
     def test_load_extract_parses_ways_and_pois(self):
         ways, pois = osm.load_extract(FIXTURE)
         self.assertEqual(len(ways), 2)

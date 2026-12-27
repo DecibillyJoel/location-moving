@@ -73,3 +73,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_commutability_none_when_all_missing(self):
         self.assertIsNone(score.commutability_score(None, None, None, None, None))
+
+    def test_commutability_drops_missing_essentials(self):
+        got = score.commutability_score(400.0, 400.0, 240.0, None, 20.0)
+        self.assertAlmostEqual(got, 100.0)

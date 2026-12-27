@@ -146,7 +146,7 @@ class CliTests(unittest.TestCase):
                 "transit_walk_m": None,
             }
             with mock.patch.object(
-                cli.osm, "extract_path", return_value=Path(d) / "x.osm.pbf"
+                cli.osm, "ensure_extract", return_value=Path(d) / "x.osm.pbf"
             ), mock.patch.object(cli.osm, "compute_state_rows", return_value=[got]):
                 code = cli.main(["access", "--states", "DE", "--db", str(db), "--osm-dir", d])
             self.assertEqual(code, 0)
@@ -154,4 +154,31 @@ class CliTests(unittest.TestCase):
             row = dict(conn.execute("SELECT * FROM amenities").fetchone())
             self.assertEqual(row["coffee"], 1)
             self.assertEqual(store.last_fetch(conn, "osm", "DE") is not None, True)
+            conn.close()
+
+    def test_access_command_removes_stale_rows(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            places = [
+                {"geoid": "1000100", "state": "DE", "name": "A", "lat": 0.0, "lon": 0.0, "population": 6000, "median_rent": 900.0, "median_income": 50000.0, "acs_year": "2024"},
+                {"geoid": "1000200", "state": "DE", "name": "B", "lat": 0.0, "lon": 0.0, "population": 6000, "median_rent": 900.0, "median_income": 50000.0, "acs_year": "2024"},
+            ]
+            store.upsert(conn, "places", places, ("geoid",))
+            store.upsert(conn, "amenities", [{"geoid": "1000200", "coffee": 9, "food_drink": 0, "shops": 0, "fitness": 0, "parks": 0, "entertainment": 0, "essentials": 0, "grocery_walk_m": None, "pharmacy_walk_m": None, "transit_walk_m": None}], ("geoid",))
+            conn.close()
+            (Path(d) / "x.osm.pbf").write_bytes(b"x")
+            got = {"geoid": "1000100", "coffee": 1, "food_drink": 0, "shops": 0, "fitness": 0, "parks": 0, "entertainment": 0, "essentials": 1, "grocery_walk_m": None, "pharmacy_walk_m": None, "transit_walk_m": None}
+            with mock.patch.object(cli.osm, "ensure_extract", return_value=Path(d) / "x.osm.pbf"), mock.patch.object(cli.osm, "compute_state_rows", return_value=[got]):
+                code = cli.main(["access", "--states", "DE", "--db", str(db), "--osm-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            geoids = [r["geoid"] for r in conn.execute("SELECT geoid FROM amenities")]
+            self.assertEqual(geoids, ["1000100"])
             conn.close()

@@ -69,9 +69,10 @@ def commutability_score(
     parts = {
         "grocery": _walk_minutes_score(grocery_walk_m, 5, 20),
         "pharmacy": _walk_minutes_score(pharmacy_walk_m, 5, 20),
-        "essentials": min(1.0, (essentials or 0) / 5) * 100,
         "transit": _walk_minutes_score(transit_walk_m, 3, 15),
     }
+    if essentials is not None:
+        parts["essentials"] = min(1.0, essentials / 5) * 100
     if transit_freq is not None:
         parts["transit_freq"] = min(1.0, transit_freq / 20) * 100
     total_weight = sum(COMMUTE_PART_WEIGHTS[key] for key in parts)

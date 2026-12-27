@@ -45,6 +45,14 @@ def download_extract(state: str, directory: Path, http=requests.get) -> Path:
     return path
 
 
+def ensure_extract(state: str, directory: Path, http=requests.get) -> Path:
+    """Return the cached extract, downloading it when the file is absent or empty."""
+    path = extract_path(state, directory)
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    return download_extract(state, directory, http=http)
+
+
 class _Collect(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
@@ -82,7 +90,12 @@ class _Collect(osmium.SimpleHandler):
 
 def load_extract(path: Path) -> tuple[list[dict], list[dict]]:
     handler = _Collect()
-    handler.apply_file(str(path), locations=True)
+    try:
+        handler.apply_file(str(path), locations=True)
+    except Exception as exc:
+        raise RuntimeError(
+            f"OSM extract unreadable: {Path(path).name}. Delete the file and run access again."
+        ) from exc
     return handler.ways, handler.pois
 
 

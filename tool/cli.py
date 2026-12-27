@@ -30,6 +30,10 @@ STATE_NAMES = {
 }
 
 
+def _raw(value) -> str:
+    return "n/a" if value is None else str(value)
+
+
 def _states(text: str) -> list[str]:
     return [part.strip().upper() for part in text.split(",") if part.strip()]
 
@@ -225,11 +229,16 @@ def cmd_access(args) -> int:
     today = date.today().isoformat()
     for state in _states(args.states):
         path = osm.extract_path(state, osm_dir)
-        if not path.exists():
+        if not path.exists() or path.stat().st_size == 0:
             print(f"osm {state}: downloading {osm.BASE_URL}/{osm.SLUGS[state]}-latest.osm.pbf")
-            osm.download_extract(state, osm_dir)
+        path = osm.ensure_extract(state, osm_dir)
         places = [dict(r) for r in store.places(conn, [state])]
         rows = osm.compute_state_rows(path, places)
+        conn.execute(
+            "DELETE FROM amenities WHERE geoid IN (SELECT geoid FROM places WHERE state = ?)",
+            (state,),
+        )
+        conn.commit()
         store.upsert(conn, "amenities", rows, ("geoid",))
         store.log_fetch(conn, "osm", state, today)
         print(f"osm {state}: {len(rows)} matched of {len(places)} places")
@@ -267,7 +276,6 @@ def cmd_show(args) -> int:
         print(f"  median gross rent: {row['median_rent']}")
         print(f"  median household income: {row['median_income']}")
         print(f"  walkability index: {row['nat_walk_ind']}  (block group {row['block_group']})")
-        _raw = lambda value: "n/a" if value is None else value
         print(
             f"  amenities: coffee={_raw(row['coffee'])} food={_raw(row['food_drink'])} "
             f"shops={_raw(row['shops'])} fitness={_raw(row['fitness'])} parks={_raw(row['parks'])} "

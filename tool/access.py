@@ -137,7 +137,7 @@ class Walkshed:
         self._by_node: dict[int, list[int]] = {}
         for index, poi in enumerate(pois):
             way_nodes = poi.get("way_nodes")
-            if way_nodes:
+            if way_nodes is not None:
                 attached = [node for node in way_nodes if node in graph.coords]
             else:
                 near = graph.nearest(poi["lat"], poi["lon"])

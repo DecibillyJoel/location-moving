@@ -98,3 +98,8 @@ class WalkshedTests(unittest.TestCase):
         self.assertEqual(
             access.Walkshed(self.graph, self.pois + [park]).measure(0.0, 0.00005)["parks"], 1
         )
+
+    def test_empty_way_node_list_is_skipped(self):
+        poi = {"tokens": {"parks"}, "lat": None, "lon": None, "way_nodes": []}
+        got = access.Walkshed(self.graph, [poi]).measure(0.0, 0.00005)
+        self.assertEqual(got["parks"], 0)
