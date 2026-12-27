@@ -74,9 +74,8 @@ def _get_rows(params: dict, key: str, http, sleep, attempts: int = 5) -> list[di
         error = payload.get("Error") or (results.get("Error") if isinstance(results, dict) else None)
         if error:
             raise RuntimeError(f"BEA API error: {error}")
-        data = results.get("Data", []) if isinstance(results, dict) else []
-        if data:
-            return data
+        if isinstance(results, dict):
+            return results.get("Data") or []
         sleep(2)
     raise RuntimeError("BEA API request failed: empty response")
 

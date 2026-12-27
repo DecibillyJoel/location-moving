@@ -99,3 +99,27 @@ class BeaErrorTests(unittest.TestCase):
         rows = bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
         self.assertEqual(rows[0]["geo_fips"], "13000")
         self.assertEqual(calls["n"] > 1, True)
+
+
+    def test_fetch_rpp_parts_keeps_other_rows_when_one_table_has_no_rows(self):
+        def payload(rows):
+            return {"BEAAPI": {"Results": {"Data": rows}}}
+
+        def row(geo, name, value):
+            return {"GeoFips": geo, "GeoName": name, "DataValue": value, "TimePeriod": "2024"}
+
+        def http(url, params=None, timeout=None):
+            table, geo, line = params["TableName"], params["GeoFIPS"], params["LineCode"]
+            if table == "MARPP" and geo == "MSA":
+                return FakeResponse(payload([row("12060", "Atlanta", "95.0")]))
+            if table == "PARPP" and geo == "13999":
+                return FakeResponse(payload([]))
+            if table == "SARPP" and geo == "STATE":
+                return FakeResponse(payload([row("13000", "Georgia", "99.0")]))
+            return FakeResponse(payload([]))
+
+        rows = bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
+        by_key = {(r["level"], r["geo_fips"]): r for r in rows}
+        self.assertIn(("msa", "12060"), by_key)
+        self.assertIn(("state", "13000"), by_key)
+        self.assertNotIn(("portion", "13999"), by_key)

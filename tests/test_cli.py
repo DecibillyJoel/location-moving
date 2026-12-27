@@ -146,6 +146,27 @@ class CliTests(unittest.TestCase):
             self.assertEqual(store.last_fetch(conn, "hud", "PA"), "2026-12-27")
             self.assertEqual(store.last_fetch(conn, "rpp_parts", "us"), "2026-12-27")
 
+    def test_extra_sources_missing_hud_key_still_writes_other_sources(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, keys, store
+
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            with mock.patch.object(cli.keys, "require_key", side_effect=keys.MissingKeyError("no HUD key")), mock.patch.object(
+                cli.cbsa, "fetch_counties", return_value=[
+                    {"county_fips": "42003", "cbsa_code": "38300", "cbsa_title": "Pittsburgh, PA", "cbsa_type": "Metropolitan Statistical Area"}
+                ]
+            ), mock.patch.object(cli.bea, "fetch_rpp_parts", return_value=[
+                {"geo_fips": "38300", "level": "msa", "name": "Pittsburgh, PA", "goods": 95.0, "utilities": 100.0, "services_other": 99.0, "year": "2024"}
+            ]):
+                cli._fetch_extra_sources(conn, ["PA"], "BEAKEY", Path(d) / "list1_2023.xlsx", "2026-12-27")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM fmr").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM county_cbsa").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM rpp_parts").fetchone()[0], 1)
+
     def test_access_command_writes_rows(self):
         import tempfile
         from pathlib import Path

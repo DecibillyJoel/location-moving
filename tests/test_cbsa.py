@@ -83,3 +83,21 @@ class CbsaTests(unittest.TestCase):
             cbsa.ensure_delineation(Path(d) / "list1_2023.xlsx", http=http)
             self.assertEqual(len(calls), 1)
             self.assertEqual(len(cbsa.fetch_counties(Path(d) / "list1_2023.xlsx", http=http)), 2)
+
+
+class CbsaErrorTests(unittest.TestCase):
+    def test_fetch_counties_wraps_download_error(self):
+        import requests
+
+        class Response(FakeResponse):
+            def raise_for_status(self):
+                raise requests.HTTPError("503 Server Error")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                cbsa.fetch_counties(Path(d) / "list1_2023.xlsx", http=lambda url, timeout=None: Response(b""))
+
+    def test_fetch_counties_wraps_parse_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                cbsa.fetch_counties(Path(d) / "list1_2023.xlsx", http=lambda url, timeout=None: FakeResponse(b"not a zip"))

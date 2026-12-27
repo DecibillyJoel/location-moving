@@ -75,10 +75,18 @@ def ensure_delineation(path: Path, http=requests.get) -> Path:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     response = http(URL, timeout=120)
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except Exception:
+        status = getattr(response, "status_code", "error")
+        raise RuntimeError(f"CBSA delineation download failed: HTTP {status}") from None
     path.write_bytes(response.content)
     return path
 
 
 def fetch_counties(path: Path, http=requests.get) -> list[dict]:
-    return parse_delineation(ensure_delineation(path, http=http).read_bytes())
+    data = ensure_delineation(path, http=http).read_bytes()
+    try:
+        return parse_delineation(data)
+    except (zipfile.BadZipFile, ET.ParseError, KeyError, IndexError, ValueError) as exc:
+        raise RuntimeError(f"CBSA delineation parse failed: {type(exc).__name__}: {exc}") from None

@@ -234,16 +234,20 @@ def cmd_fetch(args) -> int:
 
 
 def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
-    hud_key = keys.require_key("HUDUSER_API_KEY")
-    for state in states:
-        try:
-            rows = hud.fetch_state_fmr(state, hud_key)
-        except RuntimeError as exc:
-            print(f"warning: HUD FMR skipped for {state}: {exc}")
-            continue
-        store.upsert(conn, "fmr", rows, ("county_fips",))
-        store.log_fetch(conn, "hud", state, today)
-        print(f"hud {state}: {len(rows)} counties")
+    try:
+        hud_key = keys.require_key("HUDUSER_API_KEY")
+    except keys.MissingKeyError as exc:
+        print(f"warning: HUD FMR skipped: {exc}")
+    else:
+        for state in states:
+            try:
+                rows = hud.fetch_state_fmr(state, hud_key)
+            except RuntimeError as exc:
+                print(f"warning: HUD FMR skipped for {state}: {exc}")
+                continue
+            store.upsert(conn, "fmr", rows, ("county_fips",))
+            store.log_fetch(conn, "hud", state, today)
+            print(f"hud {state}: {len(rows)} counties")
     try:
         rows = cbsa.fetch_counties(cbsa_path)
     except RuntimeError as exc:
