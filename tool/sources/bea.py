@@ -18,7 +18,11 @@ def fetch_state_rpp(key: str, http=requests.get) -> list[dict]:
         "ResultFormat": "JSON",
     }
     response = http(URL, params=params, timeout=120)
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except Exception as exc:
+        status = getattr(response, "status_code", "error")
+        raise RuntimeError(f"BEA API request failed: HTTP {status}") from None
     payload = response.json().get("BEAAPI", {})
     results = payload.get("Results")
     error = payload.get("Error") or (results.get("Error") if isinstance(results, dict) else None)

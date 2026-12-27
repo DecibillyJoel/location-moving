@@ -1,31 +1,38 @@
-"""EPA National Walkability Index point query (keyless ArcGIS FeatureServer)."""
+"""EPA National Walkability Index state-wide block group query (keyless ArcGIS)."""
 from __future__ import annotations
-
-import json
 
 import requests
 
 URL = "https://geodata.epa.gov/arcgis/rest/services/OA/WalkabilityIndex/MapServer/0/query"
+PAGE_SIZE = 1000
 
 
-def query_point(lat: float, lon: float, http=requests.get) -> dict | None:
-    params = {
-        "geometry": json.dumps({"x": lon, "y": lat}),
-        "geometryType": "esriGeometryPoint",
-        "inSR": 4326,
-        "spatialRel": "esriSpatialRelIntersects",
-        "outFields": "GEOID20,NatWalkInd",
-        "returnGeometry": "false",
-        "f": "json",
-    }
-    response = http(URL, params=params, timeout=60)
-    response.raise_for_status()
-    payload = response.json()
-    features = payload.get("features") or []
-    if not features:
-        return None
-    attributes = features[0].get("attributes") or {}
-    score = attributes.get("NatWalkInd")
-    if score is None:
-        return None
-    return {"nat_walk_ind": float(score), "block_group": attributes.get("GEOID20")}
+def fetch_state_block_groups(state_fips: str, http=requests.get) -> list[dict]:
+    rows = []
+    offset = 0
+    while True:
+        params = {
+            "where": f"STATEFP='{state_fips}'",
+            "outFields": "GEOID20,NatWalkInd",
+            "returnGeometry": "false",
+            "f": "json",
+            "resultOffset": offset,
+            "resultRecordCount": PAGE_SIZE,
+        }
+        response = http(URL, params=params, timeout=120)
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("error"):
+            raise RuntimeError(f"EPA walkability query failed: {payload['error']}")
+        features = payload.get("features") or []
+        for feature in features:
+            attributes = feature.get("attributes") or {}
+            score = attributes.get("NatWalkInd")
+            geoid = attributes.get("GEOID20")
+            if score is None or not geoid:
+                continue
+            rows.append({"geoid": geoid, "nat_walk_ind": float(score)})
+        if len(features) < PAGE_SIZE:
+            break
+        offset += len(features)
+    return rows

@@ -37,3 +37,18 @@ class BeaTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             bea.fetch_state_rpp("KEY", http=lambda *a, **k: FakeResponse(payload))
         self.assertIn("not active", str(ctx.exception))
+
+
+class FailingResponse(FakeResponse):
+    status_code = 500
+
+    def raise_for_status(self):
+        raise RuntimeError("500 for https://apps.bea.gov/api/data?UserID=SECRET")
+
+
+class BeaErrorTests(unittest.TestCase):
+    def test_http_error_hides_key(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            bea.fetch_state_rpp("SECRET", http=lambda *a, **k: FailingResponse({}))
+        self.assertNotIn("SECRET", str(ctx.exception))
+        self.assertIn("500", str(ctx.exception))

@@ -44,16 +44,16 @@ The tool ranks US places for one renter. The renter wants low rent, high walkabi
 
 1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, and median household income.
 2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
-3. EPA National Walkability Index. Keyless ArcGIS point query at the place centroid. Gives `NatWalkInd` from 1 to 20.
+3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
 5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
-6. Census TIGERweb county lookup, keyless ArcGIS point query at the place centroid. Gives the county name for the place.
+6. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Current_Current`, `format=json`. Gives the county name and the 2020 Census block. The first 12 digits of the block GEOID are the block group for the walkability lookup.
 
 ## Matching rules
 
 - Agency to place, in order. Each step also requires the agency county to equal the place county when both are known.
   1. City-type agency (City, Town, Borough, Township, Village) whose name matches the place name. The agency city name comes from the agency name cut at the first police, bureau, sheriff, or department word. Pick the nearest match by coordinates. Scope is `city`.
-  2. County agency (type County) for the place's county from the TIGERweb lookup. Scope is `county`.
+  2. County agency (type County) for the place's county from the Census Geocoder lookup. Scope is `county`.
   3. State Police agency (type State Police) for the place's county. Scope is `state_police`. This covers Pennsylvania municipalities without a local police department.
   4. No agency. Scope is `none`.
 - No nearest-city fallback. A nearby city's rate is not this place's rate.
@@ -80,7 +80,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - The EPA index uses 2019 and 2020 block groups.
 - Coast distance uses fixed reference points. It is approximate.
 - BEA gives a state price level only. It goes in the output as context and does not enter the score.
-- A place that spans several counties uses the first county from TIGERweb.
+- A place that spans several counties uses the first county from the Census Geocoder.
 
 ## Open items for the builder
 

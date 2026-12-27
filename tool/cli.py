@@ -94,31 +94,40 @@ def cmd_fetch(args) -> int:
 
         active = [p for p in place_rows if (p["population"] or 0) >= args.min_pop and p["lat"] is not None]
 
-        walk_rows = []
-        for place in active:
-            got = walkability.query_point(place["lat"], place["lon"])
-            if got:
-                walk_rows.append({"geoid": place["geoid"], **got})
-        store.upsert(conn, "walkability", walk_rows, ("geoid",))
-        store.log_fetch(conn, "walkability", state, today)
-        print(f"walkability {state}: {len(walk_rows)} rows")
-
         agencies = crime.fetch_agencies(state, fbi_key)
+
+        try:
+            blocks = walkability.fetch_state_block_groups(fips)
+        except Exception as exc:
+            print(f"warning: EPA walkability skipped for {state}: {exc}")
+            blocks = []
+        walk_index = {row["geoid"]: row["nat_walk_ind"] for row in blocks}
 
         def lookup(place):
             try:
-                return county.lookup_county(place["lat"], place["lon"])
+                return county.lookup_point(place["lat"], place["lon"])
             except Exception:
                 return None
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            counties = list(pool.map(lookup, active))
+            points = list(pool.map(lookup, active))
 
+        walk_rows = []
         crime_rows = []
         cache: dict[str, dict] = {}
-        for place, county_name in zip(active, counties):
+        for place, point in zip(active, points):
+            point = point or {}
+            block_group = point.get("block_group")
+            if block_group in walk_index:
+                walk_rows.append(
+                    {
+                        "geoid": place["geoid"],
+                        "nat_walk_ind": walk_index[block_group],
+                        "block_group": block_group,
+                    }
+                )
             agency = crime.match_agency(
-                place["name"], place["lat"], place["lon"], agencies, county_name=county_name
+                place["name"], place["lat"], place["lon"], agencies, county_name=point.get("county_name")
             )
             if agency is None:
                 continue
@@ -137,11 +146,20 @@ def cmd_fetch(args) -> int:
                     **cache[agency["ori"]],
                 }
             )
+        store.upsert(conn, "walkability", walk_rows, ("geoid",))
+        store.log_fetch(conn, "walkability", state, today)
+        print(
+            f"walkability {state}: {len(walk_rows)} rows from {len(walk_index)} block groups"
+        )
         store.upsert(conn, "crime", crime_rows, ("geoid",))
         store.log_fetch(conn, "crime", state, today)
         print(f"crime {state}: {len(crime_rows)} rows, {len(cache)} agencies")
 
-    rpp = bea.fetch_state_rpp(bea_key)
+    try:
+        rpp = bea.fetch_state_rpp(bea_key)
+    except RuntimeError as exc:
+        print(f"warning: BEA skipped: {exc}")
+        return 0
     store.upsert(conn, "bea_rpp", rpp, ("state",))
     store.log_fetch(conn, "bea", "states", today)
     print(f"bea: {len(rpp)} states")
