@@ -19,7 +19,22 @@ CREATE TABLE IF NOT EXISTS places (
 CREATE TABLE IF NOT EXISTS walkability (
     geoid TEXT PRIMARY KEY,
     nat_walk_ind REAL,
-    block_group TEXT
+    block_group TEXT,
+    transit_dist_m REAL,
+    transit_freq REAL
+);
+CREATE TABLE IF NOT EXISTS amenities (
+    geoid TEXT PRIMARY KEY,
+    coffee INTEGER,
+    food_drink INTEGER,
+    shops INTEGER,
+    fitness INTEGER,
+    parks INTEGER,
+    entertainment INTEGER,
+    essentials INTEGER,
+    grocery_walk_m REAL,
+    pharmacy_walk_m REAL,
+    transit_walk_m REAL
 );
 CREATE TABLE IF NOT EXISTS crime (
     geoid TEXT PRIMARY KEY,
@@ -45,7 +60,8 @@ CREATE TABLE IF NOT EXISTS fetch_log (
 );
 """
 
-DATA_TABLES = {"places", "walkability", "crime", "bea_rpp"}
+DATA_TABLES = {"places", "walkability", "crime", "bea_rpp", "amenities"}
+WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -54,6 +70,10 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    names = {row["name"] for row in conn.execute("PRAGMA table_info(walkability)")}
+    for column in WALKABILITY_NEW_COLUMNS:
+        if column not in names:
+            conn.execute(f"ALTER TABLE walkability ADD COLUMN {column} REAL")
     conn.commit()
     return conn
 
@@ -77,10 +97,14 @@ def upsert(conn: sqlite3.Connection, table: str, rows: list[dict], keys: tuple[s
 
 def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[sqlite3.Row]:
     sql = (
-        "SELECT p.*, w.nat_walk_ind, w.block_group, c.violent_rate, c.ori, "
+        "SELECT p.*, w.nat_walk_ind, w.block_group, w.transit_dist_m, w.transit_freq, "
+        "a.coffee, a.food_drink, a.shops, a.fitness, a.parks, a.entertainment, "
+        "a.essentials, a.grocery_walk_m, a.pharmacy_walk_m, a.transit_walk_m, "
+        "c.violent_rate, c.ori, "
         "c.agency_name, c.crime_scope, c.year AS crime_year "
         "FROM places p "
         "LEFT JOIN walkability w ON w.geoid = p.geoid "
+        "LEFT JOIN amenities a ON a.geoid = p.geoid "
         "LEFT JOIN crime c ON c.geoid = p.geoid"
     )
     params: list[str] = []
