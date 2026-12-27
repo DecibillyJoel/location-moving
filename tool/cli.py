@@ -115,7 +115,7 @@ def cmd_fetch(args) -> int:
         except Exception as exc:
             print(f"warning: EPA walkability skipped for {state}: {exc}")
             blocks = []
-        walk_index = {row["geoid"]: row["nat_walk_ind"] for row in blocks}
+        walk_index = {row["geoid"]: row for row in blocks}
 
         def lookup(place):
             try:
@@ -132,11 +132,14 @@ def cmd_fetch(args) -> int:
             point = point or {}
             block_group = point.get("block_group")
             if block_group in walk_index:
+                entry = walk_index[block_group]
                 walk_rows.append(
                     {
                         "geoid": place["geoid"],
-                        "nat_walk_ind": walk_index[block_group],
+                        "nat_walk_ind": entry["nat_walk_ind"],
                         "block_group": block_group,
+                        "transit_dist_m": entry["transit_dist_m"],
+                        "transit_freq": entry["transit_freq"],
                     }
                 )
             agency = crime.match_agency(

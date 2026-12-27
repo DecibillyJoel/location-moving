@@ -14,7 +14,7 @@ WORKERS = 16
 def _fetch_page(state_fips: str, offset: int, http, attempts: int = 3) -> list[dict]:
     params = {
         "where": f"STATEFP='{state_fips}'",
-        "outFields": "GEOID20,NatWalkInd",
+        "outFields": "GEOID20,NatWalkInd,D4A,D4C",
         "returnGeometry": "false",
         "f": "json",
         "resultOffset": offset,
@@ -55,7 +55,14 @@ def fetch_state_block_groups(
                 geoid = attributes.get("GEOID20")
                 if score is None or not geoid:
                     continue
-                rows.append({"geoid": geoid, "nat_walk_ind": float(score)})
+                rows.append(
+                    {
+                        "geoid": geoid,
+                        "nat_walk_ind": float(score),
+                        "transit_dist_m": float(attributes["D4A"]) if attributes.get("D4A") is not None else None,
+                        "transit_freq": float(attributes["D4C"]) if attributes.get("D4C") is not None else None,
+                    }
+                )
             if len(features) < PAGE_SIZE:
                 done = True
         if done:

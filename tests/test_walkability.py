@@ -14,8 +14,8 @@ class FakeResponse:
         return None
 
 
-def feature(geoid, score):
-    return {"attributes": {"GEOID20": geoid, "NatWalkInd": score}}
+def feature(geoid, score, dist=None, freq=None):
+    return {"attributes": {"GEOID20": geoid, "NatWalkInd": score, "D4A": dist, "D4C": freq}}
 
 
 def params_state(http, state_fips):
@@ -40,10 +40,30 @@ class WalkabilityTests(unittest.TestCase):
         self.assertEqual(
             got,
             [
-                {"geoid": "420030201005", "nat_walk_ind": 16.33},
-                {"geoid": "420030201006", "nat_walk_ind": 8.0},
+                {"geoid": "420030201005", "nat_walk_ind": 16.33, "transit_dist_m": None, "transit_freq": None},
+                {"geoid": "420030201006", "nat_walk_ind": 8.0, "transit_dist_m": None, "transit_freq": None},
             ],
         )
+
+    def test_fetch_state_block_groups_reads_transit_fields(self):
+        payload = {"features": [feature("420030201005", 16.33, 120.5, 14.0)]}
+
+        def http(url, params=None, timeout=None):
+            return FakeResponse(payload if params["resultOffset"] == 0 else {"features": []})
+
+        got = walkability.fetch_state_block_groups("42", http=http, workers=1)
+        self.assertEqual(got[0]["transit_dist_m"], 120.5)
+        self.assertEqual(got[0]["transit_freq"], 14.0)
+
+    def test_out_fields_include_transit(self):
+        seen = {}
+
+        def http(url, params=None, timeout=None):
+            seen.update(params)
+            return FakeResponse({"features": [feature("420030201005", 10.0)]})
+
+        walkability.fetch_state_block_groups("42", http=http, workers=1)
+        self.assertEqual(seen["outFields"], "GEOID20,NatWalkInd,D4A,D4C")
 
     def test_fetch_state_block_groups_pages_until_short_page(self):
         page_one = [feature(f"4200302{i:05d}", 10.0) for i in range(walkability.PAGE_SIZE)]
