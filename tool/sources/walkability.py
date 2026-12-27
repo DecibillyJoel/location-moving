@@ -1,16 +1,17 @@
 """EPA National Walkability Index state-wide block group query (keyless ArcGIS)."""
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
 URL = "https://geodata.epa.gov/arcgis/rest/services/OA/WalkabilityIndex/MapServer/0/query"
 PAGE_SIZE = 1000
-WORKERS = 8
+WORKERS = 16
 
 
-def _fetch_page(state_fips: str, offset: int, http) -> list[dict]:
+def _fetch_page(state_fips: str, offset: int, http, attempts: int = 3) -> list[dict]:
     params = {
         "where": f"STATEFP='{state_fips}'",
         "outFields": "GEOID20,NatWalkInd",
@@ -19,12 +20,22 @@ def _fetch_page(state_fips: str, offset: int, http) -> list[dict]:
         "resultOffset": offset,
         "resultRecordCount": PAGE_SIZE,
     }
-    response = http(URL, params=params, timeout=180)
-    response.raise_for_status()
-    payload = response.json()
-    if payload.get("error"):
-        raise RuntimeError(f"EPA walkability query failed: {payload['error']}")
-    return payload.get("features") or []
+    for attempt in range(attempts):
+        try:
+            response = http(URL, params=params, timeout=180)
+            status = getattr(response, "status_code", 200)
+            if status >= 500:
+                raise RuntimeError(f"EPA walkability request failed: HTTP {status}")
+            response.raise_for_status()
+            payload = response.json()
+            if payload.get("error"):
+                raise RuntimeError(f"EPA walkability query failed: {payload['error']}")
+            return payload.get("features") or []
+        except Exception:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(2)
+    return []
 
 
 def fetch_state_block_groups(

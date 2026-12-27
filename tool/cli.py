@@ -142,17 +142,17 @@ def cmd_fetch(args) -> int:
             if agency is not None:
                 matched.append((place, agency))
 
-        agency_by_ori = {agency["ori"]: agency for _, agency in matched}
-
-        def violent(ori):
-            agency = agency_by_ori[ori]
-            return ori, crime.fetch_violent(ori, agency["agency_name"], args.crime_year, fbi_key)
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            crime_rates = dict(pool.map(violent, sorted(agency_by_ori)))
+        agency_by_ori = {agency["ori"]: agency["agency_name"] for _, agency in matched}
+        crime_rates = crime.fetch_violent_many(agency_by_ori, args.crime_year, fbi_key)
+        if len(crime_rates) < len(agency_by_ori):
+            print(
+                f"warning: {len(agency_by_ori) - len(crime_rates)} agencies failed to fetch for {state}"
+            )
 
         crime_rows = []
         for place, agency in matched:
+            if agency["ori"] not in crime_rates:
+                continue
             crime_rows.append(
                 {
                     "geoid": place["geoid"],

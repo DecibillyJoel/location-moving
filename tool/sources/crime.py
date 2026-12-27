@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -116,7 +117,7 @@ def fetch_agencies(state_abbr: str, key: str, http=requests.get) -> list[dict]:
 
 
 def fetch_violent(
-    ori: str, agency_name: str, year: int, key: str, http=requests.get
+    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
 ) -> dict:
     params = {
         "from": f"01-{year}",
@@ -125,7 +126,7 @@ def fetch_violent(
         "API_KEY": key,
     }
     url = f"{CDE}/summarized/agency/{ori}/V"
-    data = _get_json(url, params, http)
+    data = _get_json(url, params, http, attempts=attempts)
     actuals = (data.get("offenses") or {}).get("actuals") or {}
     monthly = actuals.get(f"{agency_name} Offenses")
     if monthly is None:
@@ -143,6 +144,42 @@ def fetch_violent(
         "agency_population": population,
         "violent_rate": rate,
     }
+
+
+def fetch_violent_many(
+    agency_names: dict[str, str],
+    year: int,
+    key: str,
+    http=requests.get,
+    workers: int = 64,
+    rounds: int = 8,
+) -> dict[str, dict]:
+    """Fetch rates for many ORIs in parallel rounds. Failed ORIs are omitted."""
+    pending = sorted(agency_names)
+    results: dict[str, dict] = {}
+    for round_index in range(rounds):
+        if not pending:
+            break
+
+        def one(ori):
+            try:
+                return ori, fetch_violent(
+                    ori, agency_names[ori], year, key, http=http, attempts=1
+                )
+            except Exception:
+                return ori, None
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(one, pending))
+        pending = []
+        for ori, result in outcomes:
+            if result is None:
+                pending.append(ori)
+            else:
+                results[ori] = result
+        if pending and round_index < rounds - 1:
+            time.sleep(2)
+    return results
 
 
 def _placeholder_county(normalized: str) -> bool:

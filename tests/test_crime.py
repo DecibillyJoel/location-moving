@@ -189,3 +189,38 @@ class CrimeResilienceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             crime.fetch_agencies("PA", "SECRET", http=lambda *a, **k: StatusResponse(400, {}))
         self.assertNotIn("SECRET", str(ctx.exception))
+
+
+class FetchManyTests(unittest.TestCase):
+    def test_fetch_violent_many_retries_failed_ori(self):
+        from unittest.mock import patch
+
+        payload = summarized_payload([1] * 12, 100000, name="Agency PD")
+        calls = {"n": 0}
+
+        def http(*a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return StatusResponse(503, {})
+            return StatusResponse(200, payload)
+
+        with patch("tool.sources.crime.time.sleep"):
+            got = crime.fetch_violent_many(
+                {"ORI1": "Agency PD"}, 2024, "KEY", http=http, workers=1, rounds=2
+            )
+        self.assertIn("ORI1", got)
+        self.assertEqual(got["ORI1"]["violent_rate"], 12.0)
+
+    def test_fetch_violent_many_omits_permanent_failure(self):
+        from unittest.mock import patch
+
+        with patch("tool.sources.crime.time.sleep"):
+            got = crime.fetch_violent_many(
+                {"ORI1": "Agency PD"},
+                2024,
+                "KEY",
+                http=lambda *a, **k: StatusResponse(503, {}),
+                workers=1,
+                rounds=2,
+            )
+        self.assertEqual(got, {})
