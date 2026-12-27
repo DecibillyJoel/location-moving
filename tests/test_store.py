@@ -136,3 +136,60 @@ class StoreTests(unittest.TestCase):
             row = conn.execute("SELECT * FROM walkability WHERE geoid = '1'").fetchone()
             self.assertAlmostEqual(row["nat_walk_ind"], 12.0)
             self.assertIsNone(row["transit_freq"])
+
+    def test_places_attach_fmr_and_cost_levels(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            places = [
+                {"geoid": "1", "state": "PA", "name": "Metro town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "2", "state": "PA", "name": "Micro town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "3", "state": "PA", "name": "No cbsa town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "4", "state": "GA", "name": "Empty county town", "lat": 33.0, "lon": -84.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "5", "state": "PA", "name": "Broken metro town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+            ]
+            store.upsert(conn, "places", places, ("geoid",))
+            walk = [
+                {"geoid": "1", "nat_walk_ind": 10.0, "block_group": "420030201005"},
+                {"geoid": "2", "nat_walk_ind": 10.0, "block_group": "420630201005"},
+                {"geoid": "3", "nat_walk_ind": 10.0, "block_group": "420010201005"},
+                {"geoid": "4", "nat_walk_ind": 10.0, "block_group": "130890201005"},
+                {"geoid": "5", "nat_walk_ind": 10.0, "block_group": "420050201005"},
+            ]
+            store.upsert(conn, "walkability", walk, ("geoid",))
+            store.upsert(conn, "fmr", [
+                {"county_fips": "42003", "state": "PA", "fmr_1br": 1146.0, "fmr_2br": 1389.0, "year": "2027"},
+                {"county_fips": "42063", "state": "PA", "fmr_1br": 900.0, "fmr_2br": 1100.0, "year": "2027"},
+                {"county_fips": "42001", "state": "PA", "fmr_1br": 850.0, "fmr_2br": 1050.0, "year": "2027"},
+            ], ("county_fips",))
+            store.upsert(conn, "county_cbsa", [
+                {"county_fips": "42003", "cbsa_code": "38300", "cbsa_title": "Pittsburgh, PA", "cbsa_type": "Metropolitan Statistical Area"},
+                {"county_fips": "42063", "cbsa_code": "10500", "cbsa_title": "Micropolis, PA", "cbsa_type": "Micropolitan Statistical Area"},
+                {"county_fips": "42005", "cbsa_code": "40000", "cbsa_title": "Broken, PA", "cbsa_type": "Metropolitan Statistical Area"},
+            ], ("county_fips",))
+            store.upsert(conn, "rpp_parts", [
+                {"geo_fips": "38300", "level": "msa", "name": "Pittsburgh, PA", "goods": 95.0, "utilities": 100.0, "services_other": 99.0, "year": "2024"},
+                {"geo_fips": "40000", "level": "msa", "name": "Broken, PA", "goods": None, "utilities": 100.0, "services_other": 99.0, "year": "2024"},
+                {"geo_fips": "42999", "level": "portion", "name": "Pennsylvania (Nonmetropolitan Portion)", "goods": 100.0, "utilities": 106.0, "services_other": 99.0, "year": "2024"},
+                {"geo_fips": "42000", "level": "state", "name": "Pennsylvania", "goods": 97.0, "utilities": 100.0, "services_other": 102.0, "year": "2024"},
+            ], ("level", "geo_fips"))
+            rows = {r["geoid"]: dict(r) for r in store.places(conn, None)}
+            self.assertEqual(rows["1"]["fmr_1br"], 1146.0)
+            self.assertEqual(rows["1"]["fmr_year"], "2027")
+            self.assertAlmostEqual(rows["1"]["cost_index"], 98.0)
+            self.assertEqual(rows["1"]["cost_level"], "msa")
+            self.assertEqual(rows["2"]["cost_level"], "portion")
+            self.assertAlmostEqual(rows["2"]["cost_index"], 101.6667, places=3)
+            self.assertEqual(rows["3"]["cost_level"], "portion")
+            self.assertIsNone(rows["4"]["fmr_1br"])
+            self.assertIsNone(rows["4"]["cost_index"])
+            self.assertEqual(rows["5"]["cost_level"], "portion")
+
+    def test_places_use_state_row_when_no_portion(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            store.upsert(conn, "places", [{"geoid": "1", "state": "GA", "name": "State town", "lat": 33.0, "lon": -84.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"}], ("geoid",))
+            store.upsert(conn, "walkability", [{"geoid": "1", "nat_walk_ind": 10.0, "block_group": "130890201005"}], ("geoid",))
+            store.upsert(conn, "rpp_parts", [{"geo_fips": "13000", "level": "state", "name": "Georgia", "goods": 97.0, "utilities": 100.0, "services_other": 102.0, "year": "2024"}], ("level", "geo_fips"))
+            row = dict(store.places(conn, ["GA"])[0])
+            self.assertEqual(row["cost_level"], "state")
+            self.assertAlmostEqual(row["cost_index"], 99.6667, places=3)

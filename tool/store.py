@@ -52,6 +52,29 @@ CREATE TABLE IF NOT EXISTS bea_rpp (
     rpp REAL,
     year TEXT
 );
+CREATE TABLE IF NOT EXISTS fmr (
+    county_fips TEXT PRIMARY KEY,
+    state TEXT,
+    fmr_1br REAL,
+    fmr_2br REAL,
+    year TEXT
+);
+CREATE TABLE IF NOT EXISTS county_cbsa (
+    county_fips TEXT PRIMARY KEY,
+    cbsa_code TEXT,
+    cbsa_title TEXT,
+    cbsa_type TEXT
+);
+CREATE TABLE IF NOT EXISTS rpp_parts (
+    geo_fips TEXT NOT NULL,
+    level TEXT NOT NULL,
+    name TEXT,
+    goods REAL,
+    utilities REAL,
+    services_other REAL,
+    year TEXT,
+    PRIMARY KEY (level, geo_fips)
+);
 CREATE TABLE IF NOT EXISTS fetch_log (
     source TEXT,
     scope TEXT,
@@ -60,7 +83,16 @@ CREATE TABLE IF NOT EXISTS fetch_log (
 );
 """
 
-DATA_TABLES = {"places", "walkability", "crime", "bea_rpp", "amenities"}
+DATA_TABLES = {
+    "places",
+    "walkability",
+    "crime",
+    "bea_rpp",
+    "amenities",
+    "fmr",
+    "county_cbsa",
+    "rpp_parts",
+}
 WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
 
 
@@ -95,7 +127,37 @@ def upsert(conn: sqlite3.Connection, table: str, rows: list[dict], keys: tuple[s
     return len(rows)
 
 
-def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[sqlite3.Row]:
+def _cost_index(row: dict | None) -> float | None:
+    """Mean of the three components. None when the row is missing or any component is None."""
+    if not row:
+        return None
+    parts = (row["goods"], row["utilities"], row["services_other"])
+    if any(value is None for value in parts):
+        return None
+    return sum(parts) / 3
+
+
+def _cost_for(
+    cbsa_map: dict, rpp_map: dict, block_group: str | None
+) -> tuple[float | None, str | None]:
+    """Return (index, level) in the order metro, nonmetropolitan portion, state."""
+    if not block_group:
+        return None, None
+    county_fips = block_group[:5]
+    state_fips = block_group[:2]
+    cbsa = cbsa_map.get(county_fips)
+    if cbsa and cbsa["cbsa_type"] == "Metropolitan Statistical Area":
+        index = _cost_index(rpp_map.get(("msa", cbsa["cbsa_code"])))
+        if index is not None:
+            return index, "msa"
+    for level, geo_fips in (("portion", f"{state_fips}999"), ("state", f"{state_fips}000")):
+        index = _cost_index(rpp_map.get((level, geo_fips)))
+        if index is not None:
+            return index, level
+    return None, None
+
+
+def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[dict]:
     sql = (
         "SELECT p.*, w.nat_walk_ind, w.block_group, w.transit_dist_m, w.transit_freq, "
         "a.coffee, a.food_drink, a.shops, a.fitness, a.parks, a.entertainment, "
@@ -113,7 +175,23 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[sq
         sql += f" WHERE p.state IN ({marks})"
         params = list(states)
     sql += " ORDER BY p.name"
-    return conn.execute(sql, params).fetchall()
+    fmr_map = {row["county_fips"]: row for row in conn.execute("SELECT * FROM fmr")}
+    cbsa_map = {row["county_fips"]: row for row in conn.execute("SELECT * FROM county_cbsa")}
+    rpp_map = {
+        (row["level"], row["geo_fips"]): row for row in conn.execute("SELECT * FROM rpp_parts")
+    }
+    result = []
+    for row in conn.execute(sql, params).fetchall():
+        record = dict(row)
+        block_group = record.get("block_group")
+        county_fips = block_group[:5] if block_group else None
+        fmr = fmr_map.get(county_fips) if county_fips else None
+        record["fmr_1br"] = fmr["fmr_1br"] if fmr else None
+        record["fmr_2br"] = fmr["fmr_2br"] if fmr else None
+        record["fmr_year"] = fmr["year"] if fmr else None
+        record["cost_index"], record["cost_level"] = _cost_for(cbsa_map, rpp_map, block_group)
+        result.append(record)
+    return result
 
 
 def log_fetch(conn: sqlite3.Connection, source: str, scope: str, at: str) -> None:
