@@ -29,9 +29,17 @@ class ScoreTests(unittest.TestCase):
     def test_total_score_is_weighted_sum(self):
         self.assertAlmostEqual(
             score.total_score(
-                {"walkability": 100, "amenities": 0, "commutability": 0, "crime": 0, "rent": 50, "coast": 100}
+                {
+                    "walkability": 100,
+                    "amenities": 0,
+                    "commutability": 0,
+                    "cost_of_living": 0,
+                    "crime": 0,
+                    "rent": 50,
+                    "coast": 100,
+                }
             ),
-            29.0,
+            24.5,
         )
 
     def test_rent_cap_for(self):
@@ -39,12 +47,20 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_renormalizes_missing_metric(self):
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, (14 + 15) / 0.44)
+        self.assertAlmostEqual(got, (12 + 12.5) / 0.37)
 
     def test_default_weights(self):
         self.assertEqual(
             score.DEFAULT_WEIGHTS,
-            {"walkability": 0.14, "amenities": 0.18, "commutability": 0.18, "crime": 0.20, "rent": 0.30, "coast": 0.0},
+            {
+                "walkability": 0.12,
+                "amenities": 0.15,
+                "commutability": 0.15,
+                "cost_of_living": 0.15,
+                "crime": 0.18,
+                "rent": 0.25,
+                "coast": 0.0,
+            },
         )
 
     def test_amenity_score_reaches_100_at_targets(self):
@@ -77,3 +93,10 @@ class ScoreTests(unittest.TestCase):
     def test_commutability_drops_missing_essentials(self):
         got = score.commutability_score(400.0, 400.0, 240.0, None, 20.0)
         self.assertAlmostEqual(got, 100.0)
+
+    def test_cost_of_living_score_endpoints(self):
+        self.assertAlmostEqual(score.cost_of_living_score(80), 100.0)
+        self.assertAlmostEqual(score.cost_of_living_score(100), 50.0)
+        self.assertAlmostEqual(score.cost_of_living_score(120), 0.0)
+        self.assertAlmostEqual(score.cost_of_living_score(70), 100.0)
+        self.assertAlmostEqual(score.cost_of_living_score(130), 0.0)

@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 DEFAULT_WEIGHTS = {
-    "walkability": 0.14,
-    "amenities": 0.18,
-    "commutability": 0.18,
-    "crime": 0.20,
-    "rent": 0.30,
+    "walkability": 0.12,
+    "amenities": 0.15,
+    "commutability": 0.15,
+    "cost_of_living": 0.15,
+    "crime": 0.18,
+    "rent": 0.25,
     "coast": 0.0,
 }
 AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
@@ -37,6 +38,11 @@ def rent_score(rent: float, rent_cap: float) -> float:
 
 def coast_score(distance_km: float) -> float:
     return clamp(100 * (1 - distance_km / 1000))
+
+
+def cost_of_living_score(index: float) -> float:
+    """Return 100 at an index of 80 or less, 50 at 100, and 0 at 120 or more."""
+    return clamp(100 * (120 - index) / 40)
 
 
 def amenity_score(counts: dict[str, int]) -> float:
