@@ -224,3 +224,25 @@ class FetchManyTests(unittest.TestCase):
                 rounds=2,
             )
         self.assertEqual(got, {})
+
+
+class UnreportedCrimeTests(unittest.TestCase):
+    def test_all_null_months_give_no_rate(self):
+        payload = {
+            "offenses": {"actuals": {"Agency PD Offenses": {f"{m}-2024": None for m in MONTHS}}},
+            "populations": {"population": {"Agency PD": {f"{m}-2024": 5000 for m in MONTHS}}},
+        }
+        got = crime.fetch_violent(
+            "ORI1", "Agency PD", 2024, "KEY", http=lambda *a, **k: FakeResponse(payload)
+        )
+        self.assertIsNone(got["violent_crimes"])
+        self.assertIsNone(got["violent_rate"])
+        self.assertEqual(got["agency_population"], 5000)
+
+    def test_reported_zero_months_give_zero_rate(self):
+        payload = summarized_payload([0] * 12, 5000, name="Agency PD")
+        got = crime.fetch_violent(
+            "ORI1", "Agency PD", 2024, "KEY", http=lambda *a, **k: FakeResponse(payload)
+        )
+        self.assertEqual(got["violent_crimes"], 0)
+        self.assertEqual(got["violent_rate"], 0.0)

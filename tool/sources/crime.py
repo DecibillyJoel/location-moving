@@ -132,13 +132,14 @@ def fetch_violent(
     if monthly is None:
         matches = [v for k, v in actuals.items() if k.endswith(" Offenses")]
         monthly = matches[0] if matches else {}
-    violent = int(sum(v for v in monthly.values() if isinstance(v, (int, float))))
+    numeric = [v for v in monthly.values() if isinstance(v, (int, float))]
+    violent = int(sum(numeric)) if numeric else None
 
     populations = (data.get("populations") or {}).get("population") or {}
     agency_population = populations.get(agency_name) or {}
     values = [v for v in agency_population.values() if isinstance(v, (int, float))]
     population = int(max(values)) if values else 0
-    rate = violent / population * 100000 if population else None
+    rate = violent / population * 100000 if population and violent is not None else None
     return {
         "violent_crimes": violent,
         "agency_population": population,
