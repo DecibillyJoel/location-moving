@@ -1,7 +1,17 @@
 """Score place metrics on a 0 to 100 scale. Higher is better."""
 from __future__ import annotations
 
-DEFAULT_WEIGHTS = {"walkability": 0.35, "crime": 0.25, "rent": 0.40, "coast": 0.0}
+DEFAULT_WEIGHTS = {
+    "walkability": 0.14,
+    "amenities": 0.18,
+    "commutability": 0.18,
+    "crime": 0.20,
+    "rent": 0.30,
+    "coast": 0.0,
+}
+AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
+COMMUTE_PART_WEIGHTS = {"grocery": 30, "pharmacy": 15, "essentials": 20, "transit": 15, "transit_freq": 20}
+WALK_M_PER_MIN = 80.0
 CRIME_RATE_CEILING = 250
 
 
@@ -27,6 +37,45 @@ def rent_score(rent: float, rent_cap: float) -> float:
 
 def coast_score(distance_km: float) -> float:
     return clamp(100 * (1 - distance_km / 1000))
+
+
+def amenity_score(counts: dict[str, int]) -> float:
+    """Equal-weight mean of the six category sub-scores. Higher is better."""
+    total = 0.0
+    for category, target in AMENITY_TARGETS.items():
+        total += min(1.0, (counts.get(category) or 0) / target) * 100
+    return total / len(AMENITY_TARGETS)
+
+
+def _walk_minutes_score(meters: float | None, best_min: float, worst_min: float) -> float:
+    """Return 100 at or below best_min and 0 at or above worst_min. None gives 0."""
+    if meters is None:
+        return 0.0
+    minutes = meters / WALK_M_PER_MIN
+    return clamp(100 * (worst_min - minutes) / (worst_min - best_min))
+
+
+def commutability_score(
+    grocery_walk_m: float | None,
+    pharmacy_walk_m: float | None,
+    transit_walk_m: float | None,
+    essentials: int | None,
+    transit_freq: float | None,
+) -> float | None:
+    """Weighted mean of the parts that have data. None when every argument is None."""
+    values = (grocery_walk_m, pharmacy_walk_m, transit_walk_m, essentials, transit_freq)
+    if all(value is None for value in values):
+        return None
+    parts = {
+        "grocery": _walk_minutes_score(grocery_walk_m, 5, 20),
+        "pharmacy": _walk_minutes_score(pharmacy_walk_m, 5, 20),
+        "essentials": min(1.0, (essentials or 0) / 5) * 100,
+        "transit": _walk_minutes_score(transit_walk_m, 3, 15),
+    }
+    if transit_freq is not None:
+        parts["transit_freq"] = min(1.0, transit_freq / 20) * 100
+    total_weight = sum(COMMUTE_PART_WEIGHTS[key] for key in parts)
+    return sum(parts[key] * COMMUTE_PART_WEIGHTS[key] for key in parts) / total_weight
 
 
 def total_score(scores: dict[str, float], weights: dict[str, float] | None = None) -> float:

@@ -30,10 +30,10 @@ class CliTests(unittest.TestCase):
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
         self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1200 / (2 * 936)), places=1)
         expected = (
-            0.35 * r["walkability_score"]
-            + 0.25 * r["crime_score"]
-            + 0.40 * r["rent_score"]
-        )
+            0.14 * r["walkability_score"]
+            + 0.20 * r["crime_score"]
+            + 0.30 * r["rent_score"]
+        ) / 0.64
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
 

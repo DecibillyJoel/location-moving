@@ -28,7 +28,10 @@ class ScoreTests(unittest.TestCase):
 
     def test_total_score_is_weighted_sum(self):
         self.assertAlmostEqual(
-            score.total_score({"walkability": 100, "crime": 0, "rent": 50, "coast": 100}), 55.0
+            score.total_score(
+                {"walkability": 100, "amenities": 0, "commutability": 0, "crime": 0, "rent": 50, "coast": 100}
+            ),
+            29.0,
         )
 
     def test_rent_cap_for(self):
@@ -36,4 +39,37 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_renormalizes_missing_metric(self):
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, (35 + 20) / 0.75)
+        self.assertAlmostEqual(got, (14 + 15) / 0.44)
+
+    def test_default_weights(self):
+        self.assertEqual(
+            score.DEFAULT_WEIGHTS,
+            {"walkability": 0.14, "amenities": 0.18, "commutability": 0.18, "crime": 0.20, "rent": 0.30, "coast": 0.0},
+        )
+
+    def test_amenity_score_reaches_100_at_targets(self):
+        counts = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
+        self.assertAlmostEqual(score.amenity_score(counts), 100.0)
+
+    def test_amenity_score_zero_and_partial(self):
+        self.assertAlmostEqual(score.amenity_score({}), 0.0)
+        self.assertAlmostEqual(score.amenity_score({"coffee": 5}), 100.0 / 6)
+
+    def test_commutability_score_all_parts(self):
+        got = score.commutability_score(400.0, 400.0, 240.0, 5, 20.0)
+        self.assertAlmostEqual(got, 100.0)
+        self.assertAlmostEqual(
+            score.commutability_score(800.0, 1600.0, 720.0, 2, 10.0),
+            (30 * (100 * (20 - 10) / 15) + 15 * 0 + 20 * 40 + 15 * 50 + 20 * 50) / 100,
+        )
+
+    def test_commutability_walk_none_scores_zero(self):
+        got = score.commutability_score(None, 400.0, 240.0, 5, 20.0)
+        self.assertAlmostEqual(got, 70.0)
+
+    def test_commutability_drops_missing_transit_freq(self):
+        got = score.commutability_score(400.0, 400.0, 240.0, 5, None)
+        self.assertAlmostEqual(got, 100.0)
+
+    def test_commutability_none_when_all_missing(self):
+        self.assertIsNone(score.commutability_score(None, None, None, None, None))
