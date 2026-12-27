@@ -113,8 +113,7 @@ def cmd_fetch(args) -> int:
             points = list(pool.map(lookup, active))
 
         walk_rows = []
-        crime_rows = []
-        cache: dict[str, dict] = {}
+        matched = []
         for place, point in zip(active, points):
             point = point or {}
             block_group = point.get("block_group")
@@ -129,12 +128,20 @@ def cmd_fetch(args) -> int:
             agency = crime.match_agency(
                 place["name"], place["lat"], place["lon"], agencies, county_name=point.get("county_name")
             )
-            if agency is None:
-                continue
-            if agency["ori"] not in cache:
-                cache[agency["ori"]] = crime.fetch_violent(
-                    agency["ori"], agency["agency_name"], args.crime_year, fbi_key
-                )
+            if agency is not None:
+                matched.append((place, agency))
+
+        agency_by_ori = {agency["ori"]: agency for _, agency in matched}
+
+        def violent(ori):
+            agency = agency_by_ori[ori]
+            return ori, crime.fetch_violent(ori, agency["agency_name"], args.crime_year, fbi_key)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            crime_rates = dict(pool.map(violent, sorted(agency_by_ori)))
+
+        crime_rows = []
+        for place, agency in matched:
             crime_rows.append(
                 {
                     "geoid": place["geoid"],
@@ -143,7 +150,7 @@ def cmd_fetch(args) -> int:
                     "agency_type": agency["agency_type"],
                     "crime_scope": agency["crime_scope"],
                     "year": str(args.crime_year),
-                    **cache[agency["ori"]],
+                    **crime_rates[agency["ori"]],
                 }
             )
         store.upsert(conn, "walkability", walk_rows, ("geoid",))
@@ -153,7 +160,7 @@ def cmd_fetch(args) -> int:
         )
         store.upsert(conn, "crime", crime_rows, ("geoid",))
         store.log_fetch(conn, "crime", state, today)
-        print(f"crime {state}: {len(crime_rows)} rows, {len(cache)} agencies")
+        print(f"crime {state}: {len(crime_rows)} rows, {len(crime_rates)} agencies")
 
     try:
         rpp = bea.fetch_state_rpp(bea_key)

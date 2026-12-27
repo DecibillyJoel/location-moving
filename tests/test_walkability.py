@@ -18,6 +18,17 @@ def feature(geoid, score):
     return {"attributes": {"GEOID20": geoid, "NatWalkInd": score}}
 
 
+def params_state(http, state_fips):
+    seen = {}
+
+    def capture(url, params=None, timeout=None):
+        seen.update(params)
+        return FakeResponse({"features": [feature("420030201005", 10.0)]})
+
+    walkability.fetch_state_block_groups(state_fips, http=capture, workers=1)
+    return seen.get("where")
+
+
 class WalkabilityTests(unittest.TestCase):
     def test_fetch_state_block_groups_returns_scores(self):
         payload = {"features": [feature("420030201005", 16.33), feature("420030201006", 8.0)]}
@@ -31,21 +42,21 @@ class WalkabilityTests(unittest.TestCase):
         )
 
     def test_fetch_state_block_groups_pages_until_short_page(self):
-        pages = [
-            [feature(f"4200302{i:05d}", 10.0) for i in range(walkability.PAGE_SIZE)],
-            [feature("420030999999", 12.0)],
-        ]
+        page_one = [feature(f"4200302{i:05d}", 10.0) for i in range(walkability.PAGE_SIZE)]
+        page_two = [feature("420030999999", 12.0)]
+        pages = {0: page_one, walkability.PAGE_SIZE: page_two}
         calls = []
 
         def http(url, params=None, timeout=None):
-            calls.append(dict(params))
-            return FakeResponse({"features": pages[len(calls) - 1]})
+            offset = params["resultOffset"]
+            calls.append(offset)
+            return FakeResponse({"features": pages.get(offset, [])})
 
-        got = walkability.fetch_state_block_groups("42", http=http)
+        got = walkability.fetch_state_block_groups("42", http=http, workers=2)
         self.assertEqual(len(got), walkability.PAGE_SIZE + 1)
-        self.assertEqual(calls[0]["resultOffset"], 0)
-        self.assertEqual(calls[1]["resultOffset"], walkability.PAGE_SIZE)
-        self.assertEqual(calls[0]["where"], "STATEFP='42'")
+        self.assertIn(0, calls)
+        self.assertIn(walkability.PAGE_SIZE, calls)
+        self.assertEqual(params_state(http, "42"), "STATEFP='42'")
 
     def test_fetch_state_block_groups_skips_missing_score(self):
         payload = {"features": [feature("420030201005", None)]}
