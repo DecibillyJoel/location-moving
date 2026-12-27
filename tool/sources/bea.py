@@ -6,7 +6,7 @@ import requests
 URL = "https://apps.bea.gov/api/data"
 
 
-def fetch_state_rpp(key: str, http=requests.get) -> list[dict]:
+def fetch_state_rpp(key: str, year: str = "2024", http=requests.get) -> list[dict]:
     params = {
         "UserID": key,
         "method": "GetData",
@@ -14,7 +14,7 @@ def fetch_state_rpp(key: str, http=requests.get) -> list[dict]:
         "TableName": "SARPP",
         "LineCode": "1",
         "GeoFIPS": "STATE",
-        "Year": "ALL",
+        "Year": year,
         "ResultFormat": "JSON",
     }
     response = http(URL, params=params, timeout=120)

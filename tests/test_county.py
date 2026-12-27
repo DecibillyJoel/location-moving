@@ -20,7 +20,7 @@ class CountyTests(unittest.TestCase):
             "result": {
                 "geographies": {
                     "Counties": [{"NAME": "Allegheny County", "GEOID": "42003"}],
-                    "2020 Census Blocks": [{"GEOID": "420030201003021"}],
+                    "Census Blocks": [{"GEOID": "420030201003021"}],
                 }
             }
         }
@@ -39,6 +39,7 @@ class CountyTests(unittest.TestCase):
         county.lookup_point(40.44, -80.0, http=http)
         self.assertIn("benchmark", seen)
         self.assertNotIn("benchmarks", seen)
+        self.assertEqual(seen["vintage"], "Census2010_Current")
 
     def test_lookup_point_empty_returns_none(self):
         payload = {"result": {"geographies": {}}}

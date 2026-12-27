@@ -47,7 +47,7 @@ The tool ranks US places for one renter. The renter wants low rent, high walkabi
 3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
 5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
-6. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Current_Current`, `format=json`. Gives the county name and the 2020 Census block. The first 12 digits of the block GEOID are the block group for the walkability lookup.
+6. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Census2010_Current`, `format=json`. Gives the county name and the 2010 Census block. The first 12 digits of the block GEOID are the 2010 block group for the walkability lookup. The EPA walkability `GEOID20` value is the 2010 block group code.
 
 ## Matching rules
 
@@ -77,7 +77,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
 - A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
 - A state police rate covers the troop's patrol area in the county. It is not the town's own rate.
-- The EPA index uses 2019 and 2020 block groups.
+- The EPA index uses 2019 block groups, which follow 2010 Census block group codes. The tool joins on the 2010 block group from the Census Geocoder.
 - Coast distance uses fixed reference points. It is approximate.
 - BEA gives a state price level only. It goes in the output as context and does not enter the score.
 - A place that spans several counties uses the first county from the Census Geocoder.

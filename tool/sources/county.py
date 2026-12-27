@@ -11,7 +11,7 @@ def lookup_point(lat: float, lon: float, http=requests.get) -> dict | None:
         "x": lon,
         "y": lat,
         "benchmark": "Public_AR_Current",
-        "vintage": "Current_Current",
+        "vintage": "Census2010_Current",
         "format": "json",
     }
     response = http(URL, params=params, timeout=60)
@@ -19,7 +19,7 @@ def lookup_point(lat: float, lon: float, http=requests.get) -> dict | None:
     result = (response.json() or {}).get("result") or {}
     geographies = result.get("geographies") or {}
     counties = geographies.get("Counties") or []
-    blocks = geographies.get("2020 Census Blocks") or []
+    blocks = geographies.get("Census Blocks") or geographies.get("2020 Census Blocks") or []
     county_name = counties[0].get("NAME") if counties else None
     block_geoid = blocks[0].get("GEOID") if blocks else None
     block_group = block_geoid[:12] if block_geoid else None
