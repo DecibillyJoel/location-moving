@@ -4,6 +4,8 @@
 
 The tool ranks US places for one renter. The renter wants low rent, high walkability, low violent crime, and a spot near the east coast. Georgia and Pennsylvania come first. Every rank must show the numbers and their sources.
 
+Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, VA.
+
 ## Goals
 
 - Fetch four free public sources and cache them in one SQLite file.

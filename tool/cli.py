@@ -14,7 +14,18 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
 DEFAULT_GAZETTEER = ROOT / "data" / "gazetteer.csv"
 
-STATE_NAMES = {"GA": "Georgia", "PA": "Pennsylvania"}
+STATE_NAMES = {
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "GA": "Georgia",
+    "MD": "Maryland",
+    "NJ": "New Jersey",
+    "NC": "North Carolina",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "VA": "Virginia",
+}
 
 
 def _states(text: str) -> list[str]:

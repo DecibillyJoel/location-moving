@@ -15,7 +15,18 @@ GAZETTEER_URL = (
     "2024_Gaz_place_national.zip"
 )
 ACS_VARIABLES = "NAME,B01003_001E,B25064_001E,B19013_001E"
-STATE_FIPS = {"GA": "13", "PA": "42"}
+STATE_FIPS = {
+    "CT": "09",
+    "DE": "10",
+    "GA": "13",
+    "MD": "24",
+    "NJ": "34",
+    "NC": "37",
+    "PA": "42",
+    "RI": "44",
+    "SC": "45",
+    "VA": "51",
+}
 
 
 def _number(value) -> float | None:
