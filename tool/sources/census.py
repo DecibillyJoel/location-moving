@@ -49,7 +49,11 @@ def fetch_places(state_fips: str, key: str, http=requests.get) -> list[dict]:
         "key": key,
     }
     response = http(ACS_URL.format(year=ACS_YEAR), params=params, timeout=120)
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except Exception:
+        status = getattr(response, "status_code", "error")
+        raise RuntimeError(f"Census API request failed: HTTP {status}") from None
     try:
         rows = response.json()
     except ValueError as exc:

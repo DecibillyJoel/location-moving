@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import requests
 
@@ -67,25 +68,50 @@ def normalize_county(name: str) -> str:
     return text.upper().strip()
 
 
-def fetch_agencies(state_abbr: str, key: str, http=requests.get) -> list[dict]:
-    response = http(
-        f"{CDE}/agency/byStateAbbr/{state_abbr}", params={"API_KEY": key}, timeout=120
+def _get_json(url: str, params: dict, http, attempts: int = 5, sleep=time.sleep):
+    response = None
+    for attempt in range(attempts):
+        response = http(url, params=params, timeout=120)
+        status = getattr(response, "status_code", 200)
+        if status >= 500:
+            if attempt < attempts - 1:
+                sleep(2 ** attempt)
+                continue
+            raise RuntimeError(f"FBI Crime Data Explorer request failed: HTTP {status}")
+        try:
+            response.raise_for_status()
+        except Exception:
+            raise RuntimeError(f"FBI Crime Data Explorer request failed: HTTP {status}") from None
+        return response.json()
+    raise RuntimeError(
+        f"FBI Crime Data Explorer request failed: HTTP {getattr(response, 'status_code', 'error')}"
     )
-    response.raise_for_status()
-    data = response.json()
+
+
+def fetch_agencies(state_abbr: str, key: str, http=requests.get) -> list[dict]:
+    url = f"{CDE}/agency/byStateAbbr/{state_abbr}"
     out = []
-    for agencies in data.values():
-        for agency in agencies:
-            out.append(
-                {
-                    "ori": agency.get("ori"),
-                    "agency_name": agency.get("agency_name"),
-                    "agency_type": agency.get("agency_type_name"),
-                    "latitude": agency.get("latitude"),
-                    "longitude": agency.get("longitude"),
-                    "counties": agency.get("counties") or "",
-                }
-            )
+    for attempt in range(3):
+        data = _get_json(url, {"API_KEY": key}, http)
+        out = []
+        for agencies in data.values():
+            if not isinstance(agencies, list):
+                continue
+            for agency in agencies:
+                out.append(
+                    {
+                        "ori": agency.get("ori"),
+                        "agency_name": agency.get("agency_name"),
+                        "agency_type": agency.get("agency_type_name"),
+                        "latitude": agency.get("latitude"),
+                        "longitude": agency.get("longitude"),
+                        "counties": agency.get("counties") or "",
+                    }
+                )
+        if out or attempt == 2:
+            break
+    if not out:
+        raise RuntimeError(f"FBI Crime Data Explorer returned no agencies for {state_abbr}")
     return out
 
 
@@ -98,9 +124,8 @@ def fetch_violent(
         "type": "counts",
         "API_KEY": key,
     }
-    response = http(f"{CDE}/summarized/agency/{ori}/V", params=params, timeout=120)
-    response.raise_for_status()
-    data = response.json()
+    url = f"{CDE}/summarized/agency/{ori}/V"
+    data = _get_json(url, params, http)
     actuals = (data.get("offenses") or {}).get("actuals") or {}
     monthly = actuals.get(f"{agency_name} Offenses")
     if monthly is None:
@@ -120,11 +145,17 @@ def fetch_violent(
     }
 
 
+def _placeholder_county(normalized: str) -> bool:
+    return normalized in {"UNMAPPED", "NOT SPECIFIED", ""} or normalized.endswith(" REGION")
+
+
 def _in_county(agency: dict, county: str | None) -> bool:
     if not county:
         return True
     agency_county = normalize_county(agency.get("counties", ""))
-    return not agency_county or agency_county == county
+    if not agency_county:
+        return True
+    return agency_county == county or _placeholder_county(agency_county)
 
 
 def match_agency(
@@ -154,11 +185,15 @@ def match_agency(
 
     if county:
         for types, scope in ((COUNTY_TYPES, "county"), (STATE_TYPES, "state_police")):
-            matches = [
-                a
-                for a in agencies
-                if a.get("agency_type") in types and normalize_county(a.get("counties", "")) == county
-            ]
+            matches = []
+            for a in agencies:
+                if a.get("agency_type") not in types:
+                    continue
+                agency_county = normalize_county(a.get("counties", ""))
+                if agency_county == county:
+                    matches.append(a)
+                elif scope == "state_police" and _placeholder_county(agency_county):
+                    matches.append(a)
             if matches:
                 return {**matches[0], "crime_scope": scope}
 

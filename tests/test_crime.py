@@ -117,3 +117,75 @@ class CrimeTests(unittest.TestCase):
     def test_normalize_county_strips_suffix(self):
         self.assertEqual(crime.normalize_county("Allegheny County"), "ALLEGHENY")
         self.assertEqual(crime.normalize_county("BERKS"), "BERKS")
+
+
+class StatusResponse(FakeResponse):
+    def __init__(self, status, payload):
+        super().__init__(payload)
+        self.status_code = status
+
+
+class CrimeResilienceTests(unittest.TestCase):
+    def test_match_agency_ct_planning_region_city(self):
+        agencies = [
+            {
+                "ori": "CT0010400",
+                "agency_name": "Suffield Police Department",
+                "agency_type": "City",
+                "latitude": 41.986,
+                "longitude": -72.688,
+                "counties": "CAPITOL PLANNING REGION",
+            }
+        ]
+        got = crime.match_agency(
+            "Suffield town, Connecticut", 41.986, -72.688, agencies, county_name="Hartford County"
+        )
+        self.assertEqual(got["ori"], "CT0010400")
+
+    def test_match_agency_ct_state_police_unmapped_county(self):
+        agencies = [
+            {
+                "ori": "CT000SP00",
+                "agency_name": "Connecticut State Police",
+                "agency_type": "State Police",
+                "latitude": 41.57,
+                "longitude": -72.73,
+                "counties": "UNMAPPED COUNTY",
+            }
+        ]
+        got = crime.match_agency(
+            "Norfolk town, Connecticut", 41.99, -73.2, agencies, county_name="Litchfield County"
+        )
+        self.assertEqual(got["crime_scope"], "state_police")
+
+    def test_fetch_agencies_retries_503(self):
+        from unittest.mock import patch
+
+        payload = {
+            "ALLEGHENY": [
+                {
+                    "ori": "PA0020100",
+                    "agency_name": "Pittsburgh Bureau of Police",
+                    "agency_type_name": "City",
+                    "latitude": 40.44,
+                    "longitude": -80.0,
+                    "counties": "ALLEGHENY",
+                }
+            ]
+        }
+        responses = [StatusResponse(503, {}), StatusResponse(200, payload)]
+        calls = []
+
+        def http(*a, **k):
+            calls.append(1)
+            return responses[len(calls) - 1]
+
+        with patch("tool.sources.crime.time.sleep"):
+            got = crime.fetch_agencies("PA", "SECRET", http=http)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got[0]["ori"], "PA0020100")
+
+    def test_fetch_agencies_error_hides_key(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            crime.fetch_agencies("PA", "SECRET", http=lambda *a, **k: StatusResponse(400, {}))
+        self.assertNotIn("SECRET", str(ctx.exception))
