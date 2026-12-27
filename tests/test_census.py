@@ -1,0 +1,84 @@
+import io
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from tool.sources import census
+
+
+class FakeResponse:
+    def __init__(self, payload=None, content=None):
+        self._payload = payload
+        self.content = content
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        return None
+
+
+class CensusTests(unittest.TestCase):
+    def test_fetch_places_parses_rows(self):
+        payload = [
+            ["NAME", "B01003_001E", "B25064_001E", "B19013_001E", "state", "place"],
+            ["Pittsburgh city, Pennsylvania", "300000", "1200", "60000", "42", "61000"],
+        ]
+        rows = census.fetch_places("42", "KEY", http=lambda *a, **k: FakeResponse(payload=payload))
+        self.assertEqual(
+            rows[0],
+            {
+                "geoid": "4261000",
+                "name": "Pittsburgh city, Pennsylvania",
+                "population": 300000,
+                "median_rent": 1200.0,
+                "median_income": 60000.0,
+            },
+        )
+
+    def test_fetch_places_treats_negative_sentinel_as_none(self):
+        payload = [
+            ["NAME", "B01003_001E", "B25064_001E", "B19013_001E", "state", "place"],
+            ["Small town, Georgia", "400", "-666666666", "-666666666", "13", "00080"],
+        ]
+        rows = census.fetch_places("13", "KEY", http=lambda *a, **k: FakeResponse(payload=payload))
+        self.assertIsNone(rows[0]["median_rent"])
+        self.assertIsNone(rows[0]["median_income"])
+
+    def test_fetch_places_reports_invalid_key_on_non_json(self):
+        class HtmlResponse(FakeResponse):
+            def json(self):
+                raise ValueError("not json")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            census.fetch_places("42", "BAD", http=lambda *a, **k: HtmlResponse())
+        self.assertIn("CENSUS_API_KEY", str(ctx.exception))
+
+    def test_load_gazetteer_parses_zip(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(
+                "2024_Gaz_place_national.txt",
+                "USPS\tGEOID\tANSICODE\tNAME\tLSAD\tFUNCSTAT\tALAND\tAWATER\tALAND_SQMI\tAWATER_SQMI\tINTPTLAT\tINTPTLONG\n"
+                "PA\t4261000\t02088364\tPittsburgh city\t25\tA\t151107777\t2385280\t58.34\t0.92\t+40.439627\t-079.976260\n",
+            )
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / "gazetteer.csv"
+            got = census.load_gazetteer(
+                cache, http=lambda *a, **k: FakeResponse(content=buf.getvalue())
+            )
+            self.assertAlmostEqual(got["4261000"][0], 40.439627, places=5)
+            self.assertAlmostEqual(got["4261000"][1], -79.976260, places=5)
+            self.assertTrue(cache.exists())
+
+    def test_load_gazetteer_uses_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / "gazetteer.csv"
+            cache.write_text("geoid,lat,lon\n4261000,40.44,-80.0\n", encoding="utf-8")
+
+            def fail(*a, **k):
+                raise AssertionError("network must not be called")
+
+            got = census.load_gazetteer(cache, http=fail)
+            self.assertEqual(got["4261000"], (40.44, -80.0))

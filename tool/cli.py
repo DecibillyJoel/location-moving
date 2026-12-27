@@ -1,0 +1,234 @@
+"""Command line interface: fetch, rank, show."""
+from __future__ import annotations
+
+import argparse
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from pathlib import Path
+
+from tool import coast, keys, report, score, store
+from tool.sources import bea, census, county, crime, walkability
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB = ROOT / "data" / "places.sqlite"
+DEFAULT_GAZETTEER = ROOT / "data" / "gazetteer.csv"
+
+STATE_NAMES = {"GA": "Georgia", "PA": "Pennsylvania"}
+
+
+def _states(text: str) -> list[str]:
+    return [part.strip().upper() for part in text.split(",") if part.strip()]
+
+
+def build_rank_rows(
+    places: list[dict],
+    wage: float,
+    hours: float,
+    rent_share: float,
+    weights: dict[str, float] | None = None,
+) -> list[dict]:
+    weights = weights or score.DEFAULT_WEIGHTS
+    rent_cap = score.rent_cap_for(wage, hours, rent_share)
+    rows = []
+    for place in places:
+        record = dict(place)
+        walk = record.get("nat_walk_ind")
+        rent = record.get("median_rent")
+        rate = record.get("violent_rate")
+        lat, lon = record.get("lat"), record.get("lon")
+        km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
+        sub = {
+            "walkability": score.walkability_score(walk) if walk is not None else None,
+            "crime": score.crime_score(rate) if rate is not None else None,
+            "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
+            "coast": score.coast_score(km) if km is not None else None,
+        }
+        if all(value is None for value in sub.values()):
+            continue
+        rows.append(
+            {
+                "name": record.get("name"),
+                "state": record.get("state"),
+                "population": record.get("population"),
+                "median_rent": rent,
+                "median_income": record.get("median_income"),
+                "nat_walk_ind": walk,
+                "violent_rate": rate,
+                "crime_scope": record.get("crime_scope"),
+                "coast_km": round(km, 1) if km is not None else None,
+                "walkability_score": round(sub["walkability"], 1) if sub["walkability"] is not None else None,
+                "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
+                "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
+                "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
+                "total_score": round(score.available_total(sub, weights), 2),
+                "partial": any(value is None for value in sub.values()),
+                "acs_year": record.get("acs_year"),
+                "crime_year": record.get("crime_year"),
+            }
+        )
+    rows.sort(key=lambda row: row["total_score"], reverse=True)
+    return rows
+
+
+def cmd_fetch(args) -> int:
+    conn = store.connect(Path(args.db))
+    census_key = keys.require_key("CENSUS_API_KEY")
+    fbi_key = keys.require_key("FBI_API_KEY")
+    bea_key = keys.require_key("BEA_API_KEY")
+    gazetteer = census.load_gazetteer(Path(args.gazetteer))
+    today = date.today().isoformat()
+
+    for state in _states(args.states):
+        fips = census.STATE_FIPS[state]
+        fetched = census.fetch_places(fips, census_key)
+        place_rows = []
+        for place in fetched:
+            lat, lon = gazetteer.get(place["geoid"], (None, None))
+            place_rows.append(
+                {**place, "state": state, "lat": lat, "lon": lon, "acs_year": census.ACS_YEAR}
+            )
+        store.upsert(conn, "places", place_rows, ("geoid",))
+        store.log_fetch(conn, "census", state, today)
+        print(f"census {state}: {len(place_rows)} places")
+
+        active = [p for p in place_rows if (p["population"] or 0) >= args.min_pop and p["lat"] is not None]
+
+        walk_rows = []
+        for place in active:
+            got = walkability.query_point(place["lat"], place["lon"])
+            if got:
+                walk_rows.append({"geoid": place["geoid"], **got})
+        store.upsert(conn, "walkability", walk_rows, ("geoid",))
+        store.log_fetch(conn, "walkability", state, today)
+        print(f"walkability {state}: {len(walk_rows)} rows")
+
+        agencies = crime.fetch_agencies(state, fbi_key)
+
+        def lookup(place):
+            try:
+                return county.lookup_county(place["lat"], place["lon"])
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            counties = list(pool.map(lookup, active))
+
+        crime_rows = []
+        cache: dict[str, dict] = {}
+        for place, county_name in zip(active, counties):
+            agency = crime.match_agency(
+                place["name"], place["lat"], place["lon"], agencies, county_name=county_name
+            )
+            if agency is None:
+                continue
+            if agency["ori"] not in cache:
+                cache[agency["ori"]] = crime.fetch_violent(
+                    agency["ori"], agency["agency_name"], args.crime_year, fbi_key
+                )
+            crime_rows.append(
+                {
+                    "geoid": place["geoid"],
+                    "ori": agency["ori"],
+                    "agency_name": agency["agency_name"],
+                    "agency_type": agency["agency_type"],
+                    "crime_scope": agency["crime_scope"],
+                    "year": str(args.crime_year),
+                    **cache[agency["ori"]],
+                }
+            )
+        store.upsert(conn, "crime", crime_rows, ("geoid",))
+        store.log_fetch(conn, "crime", state, today)
+        print(f"crime {state}: {len(crime_rows)} rows, {len(cache)} agencies")
+
+    rpp = bea.fetch_state_rpp(bea_key)
+    store.upsert(conn, "bea_rpp", rpp, ("state",))
+    store.log_fetch(conn, "bea", "states", today)
+    print(f"bea: {len(rpp)} states")
+    return 0
+
+
+def cmd_rank(args) -> int:
+    conn = store.connect(Path(args.db))
+    states = _states(args.states)
+    places = [dict(r) for r in store.places(conn, states) if (r["population"] or 0) >= args.min_pop]
+    ranked = build_rank_rows(places, args.wage, args.hours, args.rent_share)
+    rent_cap = score.rent_cap_for(args.wage, args.hours, args.rent_share)
+    partial = sum(1 for row in ranked if row["partial"])
+    print(
+        f"rent cap: ${rent_cap:,.0f}/mo at ${args.wage:g}/hr x {args.hours:g}h. "
+        f"places: {len(places)}, scored: {len(ranked)}, partial: {partial}"
+    )
+    print(report.format_table(ranked, report.COLUMNS))
+    if args.out:
+        report.write_csv(ranked, Path(args.out), report.COLUMNS)
+        print(f"wrote {args.out}")
+    return 0
+
+
+def cmd_show(args) -> int:
+    conn = store.connect(Path(args.db))
+    needle = args.name.lower()
+    matches = [dict(r) for r in store.places(conn, None) if needle in (r["name"] or "").lower()]
+    if not matches:
+        print(f"no place matches {args.name!r}")
+        return 1
+    for row in matches:
+        print(row["name"])
+        print(f"  population: {row['population']}  (ACS {row['acs_year']})")
+        print(f"  median gross rent: {row['median_rent']}")
+        print(f"  median household income: {row['median_income']}")
+        print(f"  walkability index: {row['nat_walk_ind']}  (block group {row['block_group']})")
+        print(
+            f"  violent crime rate: {row['violent_rate']} per 100,000  "
+            f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
+        )
+        if row["lat"] is not None:
+            print(f"  coast distance: {coast.coast_distance_km(row['lat'], row['lon']):.0f} km")
+        name = STATE_NAMES.get(row["state"])
+        rpp = store.state_rpp(conn, name) if name else None
+        if rpp:
+            print(f"  BEA state price parity: {rpp['rpp']}  ({rpp['year']})")
+        print()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="places", description="Rank US places for relocation criteria."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_fetch = sub.add_parser("fetch", help="fetch data into the SQLite cache")
+    p_fetch.add_argument("--states", required=True)
+    p_fetch.add_argument("--db", default=str(DEFAULT_DB))
+    p_fetch.add_argument("--gazetteer", default=str(DEFAULT_GAZETTEER))
+    p_fetch.add_argument("--crime-year", type=int, default=2024)
+    p_fetch.add_argument("--min-pop", type=int, default=2000)
+    p_fetch.set_defaults(func=cmd_fetch)
+
+    p_rank = sub.add_parser("rank", help="score and rank cached places")
+    p_rank.add_argument("--states", required=True)
+    p_rank.add_argument("--wage", type=float, default=18.0)
+    p_rank.add_argument("--hours", type=float, default=40.0)
+    p_rank.add_argument("--rent-share", type=float, default=0.30)
+    p_rank.add_argument("--min-pop", type=int, default=5000)
+    p_rank.add_argument("--db", default=str(DEFAULT_DB))
+    p_rank.add_argument("--out", default=None)
+    p_rank.set_defaults(func=cmd_rank)
+
+    p_show = sub.add_parser("show", help="show one place with sources")
+    p_show.add_argument("name")
+    p_show.add_argument("--db", default=str(DEFAULT_DB))
+    p_show.set_defaults(func=cmd_show)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except (keys.MissingKeyError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

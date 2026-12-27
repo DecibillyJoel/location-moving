@@ -47,10 +47,16 @@ The tool ranks US places for one renter. The renter wants low rent, high walkabi
 3. EPA National Walkability Index. Keyless ArcGIS point query at the place centroid. Gives `NatWalkInd` from 1 to 20.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
 5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
+6. Census TIGERweb county lookup, keyless ArcGIS point query at the place centroid. Gives the county name for the place.
 
 ## Matching rules
 
-- Agency to place: keep agency types City, Town, Borough, Township, and Village. Match the first word of the agency name to the first word of the place name. Pick the nearest match by coordinates. If no name match exists, use the nearest city-type agency within 10 km. If none exists, the crime value is null.
+- Agency to place, in order. Each step also requires the agency county to equal the place county when both are known.
+  1. City-type agency (City, Town, Borough, Township, Village) whose name matches the place name. The agency city name comes from the agency name cut at the first police, bureau, sheriff, or department word. Pick the nearest match by coordinates. Scope is `city`.
+  2. County agency (type County) for the place's county from the TIGERweb lookup. Scope is `county`.
+  3. State Police agency (type State Police) for the place's county. Scope is `state_police`. This covers Pennsylvania municipalities without a local police department.
+  4. No agency. Scope is `none`.
+- No nearest-city fallback. A nearby city's rate is not this place's rate.
 - Coast distance: the minimum great-circle distance from the place centroid to a fixed list of east-coast and Gulf reference points in `tool/coast.py`.
 
 ## Scoring
@@ -62,14 +68,19 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Rent: `100 * (1 - rent / (2 * rent_cap))`, clamped to 0 to 100. Rent at the cap gives 50.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
 - Total: weighted sum. Defaults are walkability 0.35, violent crime 0.30, rent 0.25, coast 0.10.
+- A place with a missing metric stays in the ranking. The total uses only the metrics that have a value, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency.
+- A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
 ## Limits
 
 - A place centroid is one point. Large or odd-shaped places get one walkability value.
 - A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
+- A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
+- A state police rate covers the troop's patrol area in the county. It is not the town's own rate.
 - The EPA index uses 2019 and 2020 block groups.
 - Coast distance uses fixed reference points. It is approximate.
 - BEA gives a state price level only. It goes in the output as context and does not enter the score.
+- A place that spans several counties uses the first county from TIGERweb.
 
 ## Open items for the builder
 

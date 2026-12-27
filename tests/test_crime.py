@@ -1,0 +1,119 @@
+import unittest
+
+from tool.sources import crime
+
+MONTHS = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        return None
+
+
+def summarized_payload(counts, population, name="Pittsburgh Bureau of Police"):
+    return {
+        "offenses": {
+            "actuals": {f"{name} Offenses": {f"{m}-2024": c for m, c in zip(MONTHS, counts)}}
+        },
+        "populations": {"population": {name: {f"{m}-2024": population for m in MONTHS}}},
+    }
+
+
+class CrimeTests(unittest.TestCase):
+    def test_fetch_violent_sums_monthly_counts(self):
+        payload = summarized_payload([1] * 12, 100000)
+        got = crime.fetch_violent(
+            "PA0260100",
+            "Pittsburgh Bureau of Police",
+            2024,
+            "KEY",
+            http=lambda *a, **k: FakeResponse(payload),
+        )
+        self.assertEqual(
+            got, {"violent_crimes": 12, "agency_population": 100000, "violent_rate": 12.0}
+        )
+
+    def test_fetch_agencies_flattens_county_dict(self):
+        payload = {
+            "ALLEGHENY": [
+                {
+                    "ori": "PA0020100",
+                    "agency_name": "Pittsburgh Bureau of Police",
+                    "agency_type_name": "City",
+                    "latitude": 40.44,
+                    "longitude": -80.0,
+                    "counties": "ALLEGHENY",
+                }
+            ]
+        }
+        agencies = crime.fetch_agencies("PA", "KEY", http=lambda *a, **k: FakeResponse(payload))
+        self.assertEqual(agencies[0]["ori"], "PA0020100")
+        self.assertEqual(agencies[0]["agency_type"], "City")
+
+    def test_match_agency_prefers_city_name_match_in_same_county(self):
+        agencies = [
+            {"ori": "PITT", "agency_name": "Pittsburgh Bureau of Police", "agency_type": "City", "latitude": 40.44, "longitude": -80.0, "counties": "ALLEGHENY"},
+            {"ori": "OTHER", "agency_name": "Pittsburgh Police Department", "agency_type": "City", "latitude": 41.0, "longitude": -77.0, "counties": "CLINTON"},
+        ]
+        got = crime.match_agency(
+            "Pittsburgh city, Pennsylvania", 40.44, -80.0, agencies, county_name="Allegheny County"
+        )
+        self.assertEqual(got["ori"], "PITT")
+        self.assertEqual(got["crime_scope"], "city")
+
+    def test_match_agency_rejects_name_match_in_other_county(self):
+        agencies = [
+            {"ori": "EASTBANGOR", "agency_name": "East Bangor Police Department", "agency_type": "City", "latitude": 40.88, "longitude": -75.18, "counties": "NORTHAMPTON"},
+            {"ori": "STATE", "agency_name": "State Police: Monroe County", "agency_type": "State Police", "latitude": 41.0, "longitude": -75.4, "counties": "MONROE"},
+        ]
+        got = crime.match_agency(
+            "East Stroudsburg borough, Pennsylvania", 40.99, -75.18, agencies, county_name="Monroe County"
+        )
+        self.assertEqual(got["ori"], "STATE")
+        self.assertEqual(got["crime_scope"], "state_police")
+
+    def test_match_agency_falls_back_to_county_agency(self):
+        agencies = [
+            {"ori": "BERKS", "agency_name": "Berks County Sheriff's Office", "agency_type": "County", "latitude": 40.33, "longitude": -75.92, "counties": "BERKS"},
+        ]
+        got = crime.match_agency(
+            "Kutztown borough, Pennsylvania", 40.52, -75.78, agencies, county_name="Berks County"
+        )
+        self.assertEqual(got["ori"], "BERKS")
+        self.assertEqual(got["crime_scope"], "county")
+
+    def test_match_agency_falls_back_to_state_police(self):
+        agencies = [
+            {"ori": "PA024SP00", "agency_name": "State Police: Elk County", "agency_type": "State Police", "latitude": 41.42, "longitude": -78.65, "counties": "ELK"},
+        ]
+        got = crime.match_agency("Ridgway borough, Pennsylvania", 41.42, -78.73, agencies, county_name="Elk County")
+        self.assertEqual(got["ori"], "PA024SP00")
+        self.assertEqual(got["crime_scope"], "state_police")
+
+    def test_match_agency_returns_none_without_match(self):
+        agencies = [
+            {"ori": "SOMEWHERE", "agency_name": "Other City Police Department", "agency_type": "City", "latitude": 40.44, "longitude": -80.0, "counties": "ALLEGHENY"},
+        ]
+        got = crime.match_agency(
+            "Kutztown borough, Pennsylvania", 40.52, -75.78, agencies, county_name="Berks County"
+        )
+        self.assertIsNone(got)
+
+    def test_place_key_strips_type_suffix(self):
+        self.assertEqual(crime.place_key("Pittsburgh city, Pennsylvania"), "pittsburgh")
+        self.assertEqual(crime.place_key("East Stroudsburg borough, Pennsylvania"), "east stroudsburg")
+
+    def test_agency_key_cuts_at_police_word(self):
+        self.assertEqual(crime.agency_key("Pittsburgh Bureau of Police"), "pittsburgh")
+        self.assertEqual(crime.agency_key("Kutztown Police Department"), "kutztown")
+        self.assertEqual(crime.agency_key("Penn Township Police Department, York County"), "penn")
+
+    def test_normalize_county_strips_suffix(self):
+        self.assertEqual(crime.normalize_county("Allegheny County"), "ALLEGHENY")
+        self.assertEqual(crime.normalize_county("BERKS"), "BERKS")
