@@ -24,6 +24,7 @@ STATE_NAMES = {
     "PA": "Pennsylvania",
     "RI": "Rhode Island",
     "SC": "South Carolina",
+    "TN": "Tennessee",
     "VA": "Virginia",
 }
 
