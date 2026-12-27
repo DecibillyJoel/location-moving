@@ -8,11 +8,12 @@ from datetime import date
 from pathlib import Path
 
 from tool import coast, keys, report, score, store
-from tool.sources import bea, census, county, crime, walkability
+from tool.sources import bea, census, county, crime, osm, walkability
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
 DEFAULT_GAZETTEER = ROOT / "data" / "gazetteer.csv"
+DEFAULT_OSM_DIR = ROOT / "data" / "osm"
 
 STATE_NAMES = {
     "CT": "Connecticut",
@@ -50,8 +51,23 @@ def build_rank_rows(
         rate = record.get("violent_rate")
         lat, lon = record.get("lat"), record.get("lon")
         km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
+        has_access = record.get("coffee") is not None
+        amenities = score.amenity_score(record) if has_access else None
+        commutability = (
+            score.commutability_score(
+                record.get("grocery_walk_m"),
+                record.get("pharmacy_walk_m"),
+                record.get("transit_walk_m"),
+                record.get("essentials"),
+                record.get("transit_freq"),
+            )
+            if has_access
+            else None
+        )
         sub = {
             "walkability": score.walkability_score(walk) if walk is not None else None,
+            "amenities": amenities,
+            "commutability": commutability,
             "crime": score.crime_score(rate) if rate is not None else None,
             "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
             "coast": score.coast_score(km) if km is not None else None,
@@ -69,7 +85,20 @@ def build_rank_rows(
                 "violent_rate": rate,
                 "crime_scope": record.get("crime_scope"),
                 "coast_km": round(km, 1) if km is not None else None,
+                "coffee": record.get("coffee"),
+                "food_drink": record.get("food_drink"),
+                "shops": record.get("shops"),
+                "fitness": record.get("fitness"),
+                "parks": record.get("parks"),
+                "entertainment": record.get("entertainment"),
+                "essentials": record.get("essentials"),
+                "grocery_walk_m": record.get("grocery_walk_m"),
+                "pharmacy_walk_m": record.get("pharmacy_walk_m"),
+                "transit_walk_m": record.get("transit_walk_m"),
+                "transit_freq": record.get("transit_freq"),
                 "walkability_score": round(sub["walkability"], 1) if sub["walkability"] is not None else None,
+                "amenities_score": round(amenities, 1) if amenities is not None else None,
+                "commutability_score": round(commutability, 1) if commutability is not None else None,
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
@@ -190,6 +219,23 @@ def cmd_fetch(args) -> int:
     return 0
 
 
+def cmd_access(args) -> int:
+    conn = store.connect(Path(args.db))
+    osm_dir = Path(args.osm_dir)
+    today = date.today().isoformat()
+    for state in _states(args.states):
+        path = osm.extract_path(state, osm_dir)
+        if not path.exists():
+            print(f"osm {state}: downloading {osm.BASE_URL}/{osm.SLUGS[state]}-latest.osm.pbf")
+            osm.download_extract(state, osm_dir)
+        places = [dict(r) for r in store.places(conn, [state])]
+        rows = osm.compute_state_rows(path, places)
+        store.upsert(conn, "amenities", rows, ("geoid",))
+        store.log_fetch(conn, "osm", state, today)
+        print(f"osm {state}: {len(rows)} matched of {len(places)} places")
+    return 0
+
+
 def cmd_rank(args) -> int:
     conn = store.connect(Path(args.db))
     states = _states(args.states)
@@ -221,6 +267,17 @@ def cmd_show(args) -> int:
         print(f"  median gross rent: {row['median_rent']}")
         print(f"  median household income: {row['median_income']}")
         print(f"  walkability index: {row['nat_walk_ind']}  (block group {row['block_group']})")
+        _raw = lambda value: "n/a" if value is None else value
+        print(
+            f"  amenities: coffee={_raw(row['coffee'])} food={_raw(row['food_drink'])} "
+            f"shops={_raw(row['shops'])} fitness={_raw(row['fitness'])} parks={_raw(row['parks'])} "
+            f"entertainment={_raw(row['entertainment'])} essentials={_raw(row['essentials'])}"
+        )
+        print(
+            f"  walks: grocery={_raw(row['grocery_walk_m'])} m pharmacy={_raw(row['pharmacy_walk_m'])} m "
+            f"transit={_raw(row['transit_walk_m'])} m  transit_freq={_raw(row['transit_freq'])}"
+        )
+        print(f"  EPA transit: stop distance={_raw(row['transit_dist_m'])} m")
         print(
             f"  violent crime rate: {row['violent_rate']} per 100,000  "
             f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
@@ -248,6 +305,14 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--crime-year", type=int, default=2024)
     p_fetch.add_argument("--min-pop", type=int, default=2000)
     p_fetch.set_defaults(func=cmd_fetch)
+
+    p_access = sub.add_parser(
+        "access", help="download OSM extracts and compute amenities and commutability"
+    )
+    p_access.add_argument("--states", required=True)
+    p_access.add_argument("--db", default=str(DEFAULT_DB))
+    p_access.add_argument("--osm-dir", default=str(DEFAULT_OSM_DIR))
+    p_access.set_defaults(func=cmd_access)
 
     p_rank = sub.add_parser("rank", help="score and rank cached places")
     p_rank.add_argument("--states", required=True)

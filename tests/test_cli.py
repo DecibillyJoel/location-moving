@@ -16,6 +16,17 @@ PITTSBURGH = {
     "crime_scope": "city",
     "acs_year": "2024",
     "crime_year": "2024",
+    "coffee": 5,
+    "food_drink": 10,
+    "shops": 8,
+    "fitness": 2,
+    "parks": 2,
+    "entertainment": 2,
+    "essentials": 5,
+    "grocery_walk_m": 400.0,
+    "pharmacy_walk_m": 400.0,
+    "transit_walk_m": 240.0,
+    "transit_freq": 20.0,
 }
 
 
@@ -29,11 +40,15 @@ class CliTests(unittest.TestCase):
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
         self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1200 / (2 * 936)), places=1)
+        self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
+        self.assertAlmostEqual(r["commutability_score"], 100.0, places=1)
         expected = (
             0.14 * r["walkability_score"]
+            + 0.18 * r["amenities_score"]
+            + 0.18 * r["commutability_score"]
             + 0.20 * r["crime_score"]
             + 0.30 * r["rent_score"]
-        ) / 0.64
+        )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
 
@@ -66,3 +81,77 @@ class CliTests(unittest.TestCase):
         out = format_table([{"name": "A", "total_score": 50.0}], ["name", "total_score"])
         self.assertIn("A", out)
         self.assertIn("50.0", out)
+
+    def test_rank_marks_missing_access_as_partial(self):
+        from tool.cli import build_rank_rows
+
+        place = {
+            k: v
+            for k, v in PITTSBURGH.items()
+            if k not in ("coffee", "essentials", "grocery_walk_m", "transit_freq")
+        }
+        rows = build_rank_rows([place], wage=18, hours=40, rent_share=0.30)
+        self.assertTrue(rows[0]["partial"])
+        self.assertIsNone(rows[0]["amenities_score"])
+        self.assertIsNone(rows[0]["commutability_score"])
+
+    def test_rank_drops_missing_transit_freq_part(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([dict(PITTSBURGH, transit_freq=None)], wage=18, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["commutability_score"], 100.0, places=1)
+        self.assertFalse(rows[0]["partial"])
+
+    def test_access_command_writes_rows(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "1000100",
+                        "state": "DE",
+                        "name": "Test town",
+                        "lat": 0.00005,
+                        "lon": 0.00005,
+                        "population": 6000,
+                        "median_rent": 900.0,
+                        "median_income": 50000.0,
+                        "acs_year": "2024",
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            (Path(d) / "x.osm.pbf").write_bytes(b"")
+            got = {
+                "geoid": "1000100",
+                "coffee": 1,
+                "food_drink": 0,
+                "shops": 0,
+                "fitness": 0,
+                "parks": 1,
+                "entertainment": 0,
+                "essentials": 2,
+                "grocery_walk_m": 222.39,
+                "pharmacy_walk_m": None,
+                "transit_walk_m": None,
+            }
+            with mock.patch.object(
+                cli.osm, "extract_path", return_value=Path(d) / "x.osm.pbf"
+            ), mock.patch.object(cli.osm, "compute_state_rows", return_value=[got]):
+                code = cli.main(["access", "--states", "DE", "--db", str(db), "--osm-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM amenities").fetchone())
+            self.assertEqual(row["coffee"], 1)
+            self.assertEqual(store.last_fetch(conn, "osm", "DE") is not None, True)
+            conn.close()
