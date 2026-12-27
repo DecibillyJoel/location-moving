@@ -11,8 +11,8 @@ class ScoreTests(unittest.TestCase):
 
     def test_crime_score_clamps(self):
         self.assertAlmostEqual(score.crime_score(0), 100.0)
-        self.assertAlmostEqual(score.crime_score(400), 50.0)
-        self.assertAlmostEqual(score.crime_score(800), 0.0)
+        self.assertAlmostEqual(score.crime_score(125), 50.0)
+        self.assertAlmostEqual(score.crime_score(250), 0.0)
         self.assertAlmostEqual(score.crime_score(5000), 0.0)
 
     def test_rent_score(self):
@@ -28,7 +28,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_total_score_is_weighted_sum(self):
         self.assertAlmostEqual(
-            score.total_score({"walkability": 100, "crime": 0, "rent": 50, "coast": 100}), 57.5
+            score.total_score({"walkability": 100, "crime": 0, "rent": 50, "coast": 100}), 55.0
         )
 
     def test_rent_cap_for(self):
@@ -36,4 +36,4 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_renormalizes_missing_metric(self):
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, (35 + 12.5 + 10) / 0.70)
+        self.assertAlmostEqual(got, (35 + 20) / 0.75)

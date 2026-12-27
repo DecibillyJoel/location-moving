@@ -66,11 +66,11 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, VA.
 Each metric gives a score from 0 to 100. Higher is better.
 
 - Walkability: `(NatWalkInd - 1) / 19 * 100`.
-- Violent crime: `100 * (1 - rate / 800)`, clamped to 0 to 100. A rate of 800 per 100,000 or more gives 0.
+- Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
 - Rent: `100 * (1 - rent / (2 * rent_cap))`, clamped to 0 to 100. Rent at the cap gives 50.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Total: weighted sum. Defaults are walkability 0.35, violent crime 0.30, rent 0.25, coast 0.10.
-- A place with a missing metric stays in the ranking. The total uses only the metrics that have a value, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency.
+- Total: weighted sum. Defaults are walkability 0.35, violent crime 0.25, rent 0.40, coast 0.00.
+- A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
 ## Limits

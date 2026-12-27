@@ -1,7 +1,8 @@
 """Score place metrics on a 0 to 100 scale. Higher is better."""
 from __future__ import annotations
 
-DEFAULT_WEIGHTS = {"walkability": 0.35, "crime": 0.30, "rent": 0.25, "coast": 0.10}
+DEFAULT_WEIGHTS = {"walkability": 0.35, "crime": 0.25, "rent": 0.40, "coast": 0.0}
+CRIME_RATE_CEILING = 250
 
 
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -17,7 +18,7 @@ def walkability_score(nat_walk_ind: float) -> float:
 
 
 def crime_score(rate_per_100k: float) -> float:
-    return clamp(100 * (1 - rate_per_100k / 800))
+    return clamp(100 * (1 - rate_per_100k / CRIME_RATE_CEILING))
 
 
 def rent_score(rent: float, rent_cap: float) -> float:

@@ -73,7 +73,9 @@ def build_rank_rows(
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
                 "total_score": round(score.available_total(sub, weights), 2),
-                "partial": any(value is None for value in sub.values()),
+                "partial": any(
+                    value is None and weights.get(key, 0) > 0 for key, value in sub.items()
+                ),
                 "acs_year": record.get("acs_year"),
                 "crime_year": record.get("crime_year"),
             }

@@ -27,13 +27,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(set(rows[0].keys()), set(COLUMNS))
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
-        self.assertAlmostEqual(r["crime_score"], 87.5, places=1)
+        self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
         self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1200 / (2 * 936)), places=1)
         expected = (
             0.35 * r["walkability_score"]
-            + 0.30 * r["crime_score"]
-            + 0.25 * r["rent_score"]
-            + 0.10 * r["coast_score"]
+            + 0.25 * r["crime_score"]
+            + 0.40 * r["rent_score"]
         )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
@@ -54,6 +53,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]["partial"])
         self.assertIsNone(rows[0]["crime_score"])
+
+    def test_rank_ignores_missing_zero_weight_coast(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(PITTSBURGH, geoid="2", name="No Point town, Georgia", lat=None, lon=None)
+        rows = build_rank_rows([place], wage=18, hours=40, rent_share=0.30)
+        self.assertFalse(rows[0]["partial"])
+        self.assertIsNone(rows[0]["coast_score"])
 
     def test_format_table_aligns_columns(self):
         out = format_table([{"name": "A", "total_score": 50.0}], ["name", "total_score"])
