@@ -106,9 +106,7 @@ class Graph:
                     meters = coast.haversine_km(lat, lon, node_lat, node_lon) * 1000
                     if meters <= limit_m and (best is None or meters < best[1]):
                         best = (node_id, meters)
-            if best is not None:
-                return best
-        return None
+        return best
 
 
 def build_graph(ways: list[dict]) -> Graph:

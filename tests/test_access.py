@@ -67,6 +67,12 @@ class WalkshedTests(unittest.TestCase):
         self.assertEqual(got[0], 1)
         self.assertIsNone(self.graph.nearest(1.0, 1.0))
 
+    def test_nearest_checks_outer_rings(self):
+        graph = access.build_graph([way([1, 2], [(0.0, 0.0013), (0.0, -0.0001)])])
+        got = graph.nearest(0.0, 0.0)
+        self.assertEqual(got[0], 2)
+        self.assertAlmostEqual(got[1], 11.1, places=1)
+
     def test_measure_counts_and_walk_metres(self):
         got = access.Walkshed(self.graph, self.pois).measure(0.00005, 0.00005)
         self.assertEqual(got["coffee"], 1)
