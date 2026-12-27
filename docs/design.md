@@ -8,9 +8,9 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Goals
 
-- Fetch four free public sources and cache them in one SQLite file.
+- Fetch free public sources and cache them in one SQLite file.
 - Filter by a rent cap and a population floor.
-- Score and rank the rest on walkability, amenities, commutability, violent crime, rent, and coast distance.
+- Score and rank the rest on walkability, amenities, commutability, cost of living, violent crime, rent, and coast distance.
 - Show the raw value, source, and data year for one place.
 
 ## Non-goals
@@ -23,7 +23,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 ## Constraints
 
 - Python 3.11 or later. The standard library plus `requests`.
-- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, and `FBI_API_KEY`.
+- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, and `HUDUSER_API_KEY`.
 - The tool reads keys from the environment. It never prints them.
 - A test must not call a live API. Tests pass a fake HTTP function.
 - The tool caches each source in SQLite with a fetch date.
@@ -35,7 +35,11 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Budget: one renter, $16 to $20 per hour. Default wage $18 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($936 per month).
 - No commute anchor. The job is remote.
 - Move date: open.
-- Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability. Weights: amenities 0.18, commutability 0.18, walkability 0.14, crime 0.20, rent 0.30, coast 0.00.
+- Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability.
+- Rent and cost of living are separate metrics.
+- Rent uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
+- Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
+- Weights: rent 0.25, cost of living 0.15, amenities 0.15, commutability 0.15, walkability 0.12, crime 0.18, coast 0.00.
 
 ## Approaches
 
@@ -49,9 +53,15 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
 3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd,D4A,D4C&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group. `D4A` is the distance in meters to the nearest transit stop. `D4C` is the weekday 7 to 9 am transit frequency near the block group. EPA marks missing values with a negative sentinel. The tool stores those as `NULL`.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
-5. BEA Regional Price Parities, table `SARPP`, line code 1. Needs `BEA_API_KEY`. Gives one state price level.
-6. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Census2010_Current`, `format=json`. Gives the county name and the 2010 Census block. The first 12 digits of the block GEOID are the 2010 block group for the walkability lookup. The EPA walkability `GEOID20` value is the 2010 block group code.
-7. OpenStreetMap state extract from Geofabrik. Keyless file: `https://download.geofabrik.de/north-america/us/{slug}-latest.osm.pbf`. The tool downloads the file to `data/osm/` and parses it with pyosmium. It gives points of interest, walkable roads, and transit stops. The walk rules are 4.8 km/h, 1600 m reach, and a 150 m snap from the place centroid to a road node.
+5. BEA Regional Price Parities. Needs `BEA_API_KEY`. Dataset `Regional`, year `2024`.
+   - Table `MARPP`, geo FIPS `MSA`, lines 2, 4, 5. Gives the price level for each metro area.
+   - Table `PARPP`, geo FIPS `{state_fips}999`, lines 2, 4, 5. Gives the price level for the nonmetropolitan part of each state.
+   - Table `SARPP`, geo FIPS `STATE`, lines 2, 4, 5. Gives the price level for each state. The tool also reads `SARPP` line 1 as a state all-items reference value.
+   - Lines: 2 is Goods, 4 is Services: Utilities, 5 is Services: Other. The Cost of Living index is the mean of the three.
+6. HUD Fair Market Rent. Needs `HUDUSER_API_KEY` in the `Authorization: Bearer` header. Request: `https://www.huduser.gov/hudapi/public/fmr/statedata/{STATE}`. Gives one record per county with county FIPS, 1-bedroom and 2-bedroom FMR, and year (`2027` for the live check).
+7. Census CBSA delineation file `list1_2023.xlsx`. Keyless. Gives the county FIPS to CBSA code map and the area type. The tool caches the file at `data/list1_2023.xlsx` and parses it with the standard library.
+8. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Census2010_Current`, `format=json`. Gives the county name and the 2010 Census block. The first 12 digits of the block GEOID are the 2010 block group for the walkability lookup. The EPA walkability `GEOID20` value is the 2010 block group code.
+9. OpenStreetMap state extract from Geofabrik. Keyless file: `https://download.geofabrik.de/north-america/us/{slug}-latest.osm.pbf`. The tool downloads the file to `data/osm/` and parses it with pyosmium. It gives points of interest, walkable roads, and transit stops. The walk rules are 4.8 km/h, 1600 m reach, and a 150 m snap from the place centroid to a road node.
 
 ## Matching rules
 
@@ -71,9 +81,14 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
 - Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
-- Rent: `100 * (1 - rent / (2 * rent_cap))`, clamped to 0 to 100. Rent at the cap gives 50.
+- Rent: `100 * (1 - fmr / (2 * rent_cap))`, clamped to 0 to 100. The value is the HUD 1-bedroom county FMR. Rent at the cap gives 50.
+- Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
+- Cost of living resolution order. The tool takes the first level with a full index:
+  1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
+  2. Nonmetropolitan portion of the state (`{state_fips}999`).
+  3. State (`SARPP`).
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Total: weighted sum. Defaults are amenities 0.18, commutability 0.18, walkability 0.14, violent crime 0.20, rent 0.30, coast 0.00.
+- Total: weighted sum. Defaults are rent 0.25, cost of living 0.15, amenities 0.15, commutability 0.15, walkability 0.12, violent crime 0.18, coast 0.00.
 - A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
@@ -85,7 +100,10 @@ Each metric gives a score from 0 to 100. Higher is better.
 - A state police rate covers the troop's patrol area in the county. It is not the town's own rate.
 - The EPA index uses 2019 block groups, which follow 2010 Census block group codes. The tool joins on the 2010 block group from the Census Geocoder.
 - Coast distance uses fixed reference points. It is approximate.
-- BEA gives a state price level only. It goes in the output as context and does not enter the score.
+- HUD Fair Market Rent is one value for the whole county. Two places in the same county get the same rent value.
+- BEA metro price levels cover metro areas only. A nonmetropolitan place gets the state nonmetropolitan portion, or the state value when the portion is missing.
+- The BEA index leaves out rents and taxes. The tool adds no tax rate.
+- The BEA index is a mean of three components. It does not measure price change over time.
 - A place that spans several counties uses the first county from the Census Geocoder.
 - OpenStreetMap coverage varies. A small town can have fewer mapped shops than real shops.
 - A place with no road node within 150 m of its centroid gets no amenities and no commutability value.
