@@ -11,10 +11,18 @@ PAGE_SIZE = 1000
 WORKERS = 16
 
 
+def _value(raw) -> float | None:
+    """EPA marks missing transit values with a negative sentinel."""
+    if raw is None:
+        return None
+    value = float(raw)
+    return None if value < 0 else value
+
+
 def _fetch_page(state_fips: str, offset: int, http, attempts: int = 3) -> list[dict]:
     params = {
         "where": f"STATEFP='{state_fips}'",
-        "outFields": "GEOID20,NatWalkInd",
+        "outFields": "GEOID20,NatWalkInd,D4A,D4C",
         "returnGeometry": "false",
         "f": "json",
         "resultOffset": offset,
@@ -55,7 +63,14 @@ def fetch_state_block_groups(
                 geoid = attributes.get("GEOID20")
                 if score is None or not geoid:
                     continue
-                rows.append({"geoid": geoid, "nat_walk_ind": float(score)})
+                rows.append(
+                    {
+                        "geoid": geoid,
+                        "nat_walk_ind": float(score),
+                        "transit_dist_m": _value(attributes.get("D4A")),
+                        "transit_freq": _value(attributes.get("D4C")),
+                    }
+                )
             if len(features) < PAGE_SIZE:
                 done = True
         if done:
