@@ -68,14 +68,14 @@ def normalize_county(name: str) -> str:
     return text.upper().strip()
 
 
-def _get_json(url: str, params: dict, http, attempts: int = 5, sleep=time.sleep):
+def _get_json(url: str, params: dict, http, attempts: int = 8, sleep=time.sleep):
     response = None
     for attempt in range(attempts):
         response = http(url, params=params, timeout=120)
         status = getattr(response, "status_code", 200)
         if status >= 500:
             if attempt < attempts - 1:
-                sleep(2 ** attempt)
+                sleep(min(10, 2 ** attempt))
                 continue
             raise RuntimeError(f"FBI Crime Data Explorer request failed: HTTP {status}")
         try:
