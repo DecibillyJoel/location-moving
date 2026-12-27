@@ -55,6 +55,16 @@ class WalkabilityTests(unittest.TestCase):
         self.assertEqual(got[0]["transit_dist_m"], 120.5)
         self.assertEqual(got[0]["transit_freq"], 14.0)
 
+    def test_fetch_state_block_groups_treats_negative_sentinel_as_missing(self):
+        payload = {"features": [feature("420030201005", 10.0, -99999.0, -99999.0)]}
+
+        def http(url, params=None, timeout=None):
+            return FakeResponse(payload if params["resultOffset"] == 0 else {"features": []})
+
+        got = walkability.fetch_state_block_groups("42", http=http, workers=1)
+        self.assertIsNone(got[0]["transit_dist_m"])
+        self.assertIsNone(got[0]["transit_freq"])
+
     def test_out_fields_include_transit(self):
         seen = {}
 
