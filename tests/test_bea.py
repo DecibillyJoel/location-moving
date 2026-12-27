@@ -4,8 +4,9 @@ from tool.sources import bea
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self._payload = payload
+        self.status_code = status_code
 
     def json(self):
         return self._payload
@@ -40,7 +41,8 @@ class BeaTests(unittest.TestCase):
 
 
 class FailingResponse(FakeResponse):
-    status_code = 500
+    def __init__(self, payload=None):
+        super().__init__({}, status_code=500)
 
     def raise_for_status(self):
         raise RuntimeError("500 for https://apps.bea.gov/api/data?UserID=SECRET")
@@ -52,3 +54,48 @@ class BeaErrorTests(unittest.TestCase):
             bea.fetch_state_rpp("SECRET", http=lambda *a, **k: FailingResponse({}))
         self.assertNotIn("SECRET", str(ctx.exception))
         self.assertIn("500", str(ctx.exception))
+
+    def test_fetch_rpp_parts_merges_components_and_levels(self):
+        def payload(rows):
+            return {"BEAAPI": {"Results": {"Data": rows}}}
+
+        def row(geo, name, value):
+            return {"GeoFips": geo, "GeoName": name, "DataValue": value, "TimePeriod": "2024"}
+
+        def http(url, params=None, timeout=None):
+            table, geo, line = params["TableName"], params["GeoFIPS"], params["LineCode"]
+            if table == "MARPP" and geo == "MSA":
+                values = {"2": "93.782", "4": "96.663", "5": "(D)"}
+                return FakeResponse(payload([row("12060", "Atlanta", values[line])]))
+            if table == "PARPP" and geo == "13999":
+                values = {"2": "96.330", "4": "88.078", "5": "98.463"}
+                return FakeResponse(payload([row("13999", "Georgia (Nonmetropolitan Portion)", values[line])]))
+            if table == "SARPP" and geo == "STATE":
+                values = {"2": "99.0", "4": "100.0", "5": "101.0"}
+                return FakeResponse(payload([row("13000", "Georgia", values[line])]))
+            return FakeResponse(payload([]))
+
+        rows = bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
+        by_key = {(r["level"], r["geo_fips"]): r for r in rows}
+        self.assertEqual(by_key[("msa", "12060")]["goods"], 93.782)
+        self.assertAlmostEqual(by_key[("msa", "12060")]["utilities"], 96.663)
+        self.assertIsNone(by_key[("msa", "12060")]["services_other"])
+        self.assertEqual(by_key[("msa", "12060")]["year"], "2024")
+        self.assertEqual(by_key[("portion", "13999")]["name"], "Georgia (Nonmetropolitan Portion)")
+        self.assertAlmostEqual(by_key[("portion", "13999")]["goods"], 96.33)
+        self.assertAlmostEqual(by_key[("state", "13000")]["services_other"], 101.0)
+
+    def test_fetch_rpp_parts_retries_503(self):
+        calls = {"n": 0}
+
+        def http(url, params=None, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return FakeResponse({}, status_code=503)
+            return FakeResponse({"BEAAPI": {"Results": {"Data": [
+                {"GeoFips": "13000", "GeoName": "Georgia", "DataValue": "1", "TimePeriod": "2024"}
+            ]}}})
+
+        rows = bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
+        self.assertEqual(rows[0]["geo_fips"], "13000")
+        self.assertEqual(calls["n"] > 1, True)
