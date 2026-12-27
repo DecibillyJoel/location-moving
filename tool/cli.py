@@ -294,10 +294,16 @@ def cmd_rank(args) -> int:
     places = [dict(r) for r in store.places(conn, states) if (r["population"] or 0) >= args.min_pop]
     ranked = build_rank_rows(places, args.wage, args.hours, args.rent_share)
     rent_cap = score.rent_cap_for(args.wage, args.hours, args.rent_share)
+    excluded = 0
+    if args.exclude_zero_rent:
+        kept = [row for row in ranked if row["rent_score"] != 0]
+        excluded = len(ranked) - len(kept)
+        ranked = kept
     partial = sum(1 for row in ranked if row["partial"])
+    filter_note = f", excluded zero rent: {excluded}" if args.exclude_zero_rent else ""
     print(
         f"rent cap: ${rent_cap:,.0f}/mo at ${args.wage:g}/hr x {args.hours:g}h. "
-        f"places: {len(places)}, scored: {len(ranked)}, partial: {partial}"
+        f"places: {len(places)}, scored: {len(ranked)}, partial: {partial}{filter_note}"
     )
     print(report.format_table(ranked, report.COLUMNS))
     if args.out:
@@ -378,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rank.add_argument("--hours", type=float, default=40.0)
     p_rank.add_argument("--rent-share", type=float, default=0.30)
     p_rank.add_argument("--min-pop", type=int, default=5000)
+    p_rank.add_argument("--exclude-zero-rent", action="store_true")
     p_rank.add_argument("--db", default=str(DEFAULT_DB))
     p_rank.add_argument("--out", default=None)
     p_rank.set_defaults(func=cmd_rank)

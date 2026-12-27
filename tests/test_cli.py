@@ -44,7 +44,7 @@ class CliTests(unittest.TestCase):
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
-        self.assertAlmostEqual(r["rent_score"], 100 * (1 - 1146 / (2 * 936)), places=1)
+        self.assertAlmostEqual(r["rent_score"], 0.0, places=1)
         self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
         self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
         self.assertAlmostEqual(r["commutability_score"], 100.0, places=1)
@@ -108,6 +108,66 @@ class CliTests(unittest.TestCase):
         rows = build_rank_rows([dict(PITTSBURGH, transit_freq=None)], wage=18, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["commutability_score"], 100.0, places=1)
         self.assertFalse(rows[0]["partial"])
+
+    def test_rent_score_scales_to_zero_at_cap(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=650.0)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 50.0, places=1)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1300.0)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 0.0, places=1)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1500.0)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 0.0, places=1)
+
+    def test_rank_excludes_zero_rent_rows_when_filter_set(self):
+        import contextlib
+        import csv
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from tool import cli, store
+
+        def place(geoid, name):
+            return {
+                "geoid": geoid, "state": "PA", "name": name, "lat": 40.44, "lon": -80.0,
+                "population": 6000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024",
+            }
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(conn, "places", [place("1", "Under cap town"), place("2", "Over cap town")], ("geoid",))
+            store.upsert(
+                conn,
+                "walkability",
+                [
+                    {"geoid": "1", "nat_walk_ind": 10.0, "block_group": "420031001001"},
+                    {"geoid": "2", "nat_walk_ind": 10.0, "block_group": "420051001001"},
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "fmr",
+                [
+                    {"county_fips": "42003", "state": "PA", "fmr_1br": 900.0, "fmr_2br": 1100.0, "year": "2027"},
+                    {"county_fips": "42005", "state": "PA", "fmr_1br": 1100.0, "fmr_2br": 1300.0, "year": "2027"},
+                ],
+                ("county_fips",),
+            )
+            out_all = Path(d) / "all.csv"
+            out_filtered = Path(d) / "filtered.csv"
+            args = ["rank", "--states", "PA", "--min-pop", "0", "--wage", "20", "--db", str(db)]
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(args + ["--out", str(out_all)])
+                cli.main(args + ["--out", str(out_filtered), "--exclude-zero-rent"])
+            all_rows = list(csv.DictReader(out_all.open()))
+            filtered_rows = list(csv.DictReader(out_filtered.open()))
+            self.assertEqual(len(all_rows), 2)
+            self.assertEqual([row["name"] for row in filtered_rows], ["Under cap town"])
+            over = [row for row in all_rows if row["name"] == "Over cap town"][0]
+            self.assertEqual(over["rent_score"], "0.0")
 
     def test_rank_marks_missing_cost_as_partial(self):
         from tool.cli import build_rank_rows

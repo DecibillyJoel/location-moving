@@ -33,7 +33,8 @@ def crime_score(rate_per_100k: float) -> float:
 
 
 def rent_score(rent: float, rent_cap: float) -> float:
-    return clamp(100 * (1 - rent / (2 * rent_cap)))
+    """Return 100 at zero rent and 0 at or above the rent cap."""
+    return clamp(100 * (1 - rent / rent_cap))
 
 
 def coast_score(distance_km: float) -> float:

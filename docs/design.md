@@ -81,7 +81,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
 - Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
-- Rent: `100 * (1 - fmr / (2 * rent_cap))`, clamped to 0 to 100. The value is the HUD 1-bedroom county FMR. Rent at the cap gives 50.
+- Rent: `100 * (1 - fmr / rent_cap)`, clamped to 0 to 100. The value is the HUD 1-bedroom county FMR. Rent at the cap gives 0.
 - Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
 - Cost of living resolution order. The tool takes the first level with a full index:
   1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
@@ -89,6 +89,7 @@ Each metric gives a score from 0 to 100. Higher is better.
   3. State (`SARPP`).
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
 - Total: weighted sum. Defaults are rent 0.25, cost of living 0.15, amenities 0.15, commutability 0.15, walkability 0.12, violent crime 0.18, coast 0.00.
+- The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
 - A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
