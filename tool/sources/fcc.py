@@ -11,6 +11,7 @@ import requests
 BASE_URL = "https://broadbandmap.fcc.gov/api/public/map"
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 BIZ_RES_ORDER = {"R": 0, "X": 1, "B": 2}
+WIRED_TECHNOLOGY = "Cable/Fiber"
 REQUIRED = (
     "area_data_type",
     "geography_type",
@@ -49,12 +50,19 @@ def _walk_dicts(value) -> list[dict]:
 
 
 def latest_as_of_date(username: str, hash_value: str, http=requests.get) -> str:
-    """Return every ISO date found in the response and pick the newest."""
+    """Return the newest availability as-of date; ignore challenge dates."""
     response = _get(f"{BASE_URL}/listAsOfDates", username, hash_value, http)
-    dates = DATE_RE.findall(str(response.json()))
+    entries = [e for e in _walk_dicts(response.json()) if e.get("as_of_date")]
+    typed = [e for e in entries if e.get("data_type")]
+    if typed:
+        dates = [e["as_of_date"] for e in typed if e.get("data_type") == "availability"]
+    else:
+        dates = [e["as_of_date"] for e in entries]
+    if not dates:
+        dates = DATE_RE.findall(str(response.json()))
     if not dates:
         raise RuntimeError("FCC API returned no as-of dates")
-    return max(dates)
+    return max(str(date) for date in dates)
 
 
 def list_state_files(
@@ -113,7 +121,7 @@ def parse_place_summary(data: bytes) -> list[dict]:
     for row in reader:
         if row["area_data_type"] != "Total" or row["geography_type"] != "Census Place":
             continue
-        if row["technology"] != "All Cable or Fiber":
+        if row["technology"] != WIRED_TECHNOLOGY:
             continue
         geoid = str(row["geography_id"]).strip().zfill(7)
         rank = BIZ_RES_ORDER.get(str(row["biz_res"]).strip(), 3)

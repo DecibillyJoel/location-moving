@@ -6,9 +6,9 @@ from tool.sources import fcc
 
 CSV_TEXT = (
     "area_data_type,geography_type,geography_id,geography_desc,geography_desc_full,total_units,biz_res,technology,speed_02_02,speed_10_1,speed_25_3,speed_100_20,speed_250_25,speed_1000_10\n"
-    "Total,Census Place,4200100,Aaronsburg,Aaronsburg CDP,100,X,All Cable or Fiber,0.9000,0.8500,0.8000,0.6000,0.1000,0.0000\n"
+    "Total,Census Place,4200100,Aaronsburg,Aaronsburg CDP,100,X,Cable/Fiber,0.9000,0.8500,0.8000,0.6000,0.1000,0.0000\n"
     "Total,Census Place,4200100,Aaronsburg,Aaronsburg CDP,100,X,All Technologies,0.9500,0.9000,0.8500,0.6500,0.1500,0.0000\n"
-    "Rural,Census Place,4200100,Aaronsburg,Aaronsburg CDP,20,X,All Cable or Fiber,0.1000,0.1000,0.1000,0.0000,0.0000,0.0000\n"
+    "Rural,Census Place,4200100,Aaronsburg,Aaronsburg CDP,20,X,Cable/Fiber,0.1000,0.1000,0.1000,0.0000,0.0000,0.0000\n"
 )
 
 
@@ -41,8 +41,8 @@ class FccTests(unittest.TestCase):
     def test_parse_place_summary_prefers_residential_only_row(self):
         text = (
             "area_data_type,geography_type,geography_id,biz_res,technology,speed_02_02,speed_100_20\n"
-            "Total,Census Place,4200100,X,All Cable or Fiber,0.9000,0.6000\n"
-            "Total,Census Place,4200100,R,All Cable or Fiber,0.7000,0.5000\n"
+            "Total,Census Place,4200100,X,Cable/Fiber,0.9000,0.6000\n"
+            "Total,Census Place,4200100,R,Cable/Fiber,0.7000,0.5000\n"
         )
         rows = fcc.parse_place_summary(text.encode())
         self.assertEqual(rows, [{"geoid": "4200100", "wired_share": 0.7, "fast_share": 0.5}])
@@ -50,7 +50,7 @@ class FccTests(unittest.TestCase):
     def test_parse_place_summary_keeps_leading_zero_geoid(self):
         text = (
             "area_data_type,geography_type,geography_id,biz_res,technology,speed_02_02,speed_100_20\n"
-            "Total,Census Place,901150,R,All Cable or Fiber,0.8000,0.7000\n"
+            "Total,Census Place,901150,R,Cable/Fiber,0.8000,0.7000\n"
         )
         rows = fcc.parse_place_summary(text.encode())
         self.assertEqual(rows[0]["geoid"], "0901150")
@@ -58,7 +58,7 @@ class FccTests(unittest.TestCase):
     def test_parse_place_summary_empty_share_is_none(self):
         text = (
             "area_data_type,geography_type,geography_id,biz_res,technology,speed_02_02,speed_100_20\n"
-            "Total,Census Place,4200100,R,All Cable or Fiber,,0.7000\n"
+            "Total,Census Place,4200100,R,Cable/Fiber,,0.7000\n"
         )
         rows = fcc.parse_place_summary(text.encode())
         self.assertIsNone(rows[0]["wired_share"])
@@ -69,7 +69,18 @@ class FccTests(unittest.TestCase):
         http = lambda url, **kwargs: FakeResponse(payload=payload)
         self.assertEqual(fcc.latest_as_of_date("user", "hash", http=http), "2026-06-30")
 
+    def test_latest_as_of_date_ignores_non_availability_dates(self):
+        payload = {
+            "data": [
+                {"data_type": "availability", "as_of_date": "2026-06-30"},
+                {"data_type": "challenge", "as_of_date": "2026-11-30"},
+            ]
+        }
+        http = lambda url, **kwargs: FakeResponse(payload=payload)
+        self.assertEqual(fcc.latest_as_of_date("user", "hash", http=http), "2026-06-30")
+
     def test_list_state_files_filters_to_place_summary(self):
+        # live entries use category Summary and subcategory Summary by Geography Type - Census Place
         payload = {
             "data": [
                 {"file_id": 11, "state_fips": "42", "category": "Fixed Broadband Summary by Geography Type - Census Place", "file_name": "bdc_pennsylvania_fixed_broadband_summary_by_geography_place_J26_08dec2026.zip"},
