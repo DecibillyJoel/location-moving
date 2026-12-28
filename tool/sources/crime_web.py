@@ -131,7 +131,10 @@ def _parse_kind(data: dict, prefix: str) -> dict:
     population = _number(data.get(f"{prefix}_population"))
     crimes_count = int(crimes) if crimes is not None else None
     population_count = int(population) if population is not None else None
-    rate = _number(data.get(f"{prefix}_rate_per_100k"))
+    raw_rate = data.get(f"{prefix}_rate_per_100k")
+    if isinstance(raw_rate, float) and not math.isfinite(raw_rate):
+        raise ValueError("crime web rate is not finite")
+    rate = _number(raw_rate)
     rate_per_100k = float(rate) if rate is not None else None
     if (
         crimes_count is not None

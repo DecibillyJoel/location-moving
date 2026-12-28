@@ -461,7 +461,7 @@ def cmd_fetch(args) -> int:
             existing = existing_by_geoid.get(place["geoid"])
             violent = violent_rates.get(agency["ori"])
             prop = property_rates.get(agency["ori"])
-            if existing is None and violent is None and prop is None:
+            if violent is None and prop is None:
                 continue
             crime_rows.append(
                 _crime_row(existing, place, agency, args.crime_year, violent, prop)
@@ -894,7 +894,7 @@ def cmd_show(args) -> int:
         )
         print(f"  EPA transit: stop distance={_raw(row['transit_dist_m'])} m")
         print(
-            f"  violent crime rate: {row['violent_rate']} per 100,000  "
+            f"  FBI violent crime rate: {row['violent_rate']} per 100,000  "
             f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
         )
         _, crime_source = _crime_value(row)
@@ -911,7 +911,7 @@ def cmd_show(args) -> int:
         )
         print(f"  crime web URL: {_raw(row['crime_web_url'])}")
         print(
-            f"  property crime rate: {row['property_rate']} per 100,000  "
+            f"  FBI property crime rate: {row['property_rate']} per 100,000  "
             f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
         )
         _, property_source = _property_crime_value(row)

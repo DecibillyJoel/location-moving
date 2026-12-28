@@ -1488,7 +1488,8 @@ class CliTests(unittest.TestCase):
                 code = cli.main(["show", "Savannah", "--db", str(db)])
             self.assertEqual(code, 0)
             text = out.getvalue()
-            self.assertIn("property crime rate: 496.3 per 100,000", text)
+            self.assertIn("FBI property crime rate: 496.3 per 100,000", text)
+            self.assertIn("FBI violent crime rate: 31.4 per 100,000", text)
             self.assertIn("property crime source: web", text)
             self.assertIn(
                 "property crime quality: months=10 participated_population=200000 "
@@ -1806,4 +1807,104 @@ class CliTests(unittest.TestCase):
             self.assertIsNone(gamma["property_rate"])
             self.assertIsNone(gamma["property_crimes"])
             self.assertIsNotNone(store.last_fetch(conn, "crime", "DE"))
+            conn.close()
+
+    def test_fetch_command_keeps_existing_crime_row_when_both_kinds_fail(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        places = [
+            {
+                "geoid": "1000100", "name": "Alpha city, Delaware", "population": 6000,
+                "median_rent": 900.0, "median_income": 50000.0,
+            },
+            {
+                "geoid": "1000200", "name": "Beta town, Delaware", "population": 5000,
+                "median_rent": 950.0, "median_income": 50000.0,
+            },
+        ]
+        gazetteer = {"1000100": (39.0, -75.5), "1000200": (39.1, -75.6)}
+        agencies = [
+            {
+                "ori": "DE0010100", "agency_name": "Alpha Police Department",
+                "agency_type": "City", "latitude": 39.0, "longitude": -75.5,
+                "counties": "New Castle County",
+            },
+            {
+                "ori": "DE0020100", "agency_name": "Beta Police Department",
+                "agency_type": "Town", "latitude": 39.1, "longitude": -75.6,
+                "counties": "New Castle County",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "1000100", "ori": "DE0010100",
+                        "agency_name": "Alpha Police Department", "agency_type": "City",
+                        "crime_scope": "city", "violent_crimes": 1,
+                        "agency_population": 6000, "violent_rate": 10.0, "year": "2022",
+                        "months_reported": 12, "participated_population": 6000,
+                        "property_crimes": 40, "property_rate": 500.0,
+                        "property_months_reported": 12,
+                        "property_participated_population": 6000,
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.keys, "require_key", return_value="KEY"
+            ), mock.patch.object(
+                cli.census, "load_gazetteer", return_value=gazetteer
+            ), mock.patch.object(
+                cli.census, "fetch_places", return_value=places
+            ), mock.patch.object(
+                cli.walkability, "fetch_state_block_groups", return_value=[]
+            ), mock.patch.object(
+                cli.county, "lookup_point",
+                return_value={"county_name": "New Castle County", "block_group": None},
+            ), mock.patch.object(
+                cli.crime, "fetch_agencies", return_value=agencies
+            ), mock.patch.object(
+                cli.crime, "fetch_violent_many", return_value={}
+            ), mock.patch.object(
+                cli.crime, "fetch_property_many", return_value={}
+            ), mock.patch.object(
+                cli.bea, "fetch_state_rpp", return_value=[]
+            ), mock.patch.object(
+                cli, "_fetch_extra_sources"
+            ), redirect_stdout(out):
+                code = cli.main(
+                    ["fetch", "--states", "DE", "--db", str(db), "--min-pop", "0"]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "crime DE: 0 rows, violent 0 agencies, property 0 agencies",
+                out.getvalue(),
+            )
+            conn = store.connect(db)
+            rows = {
+                r["geoid"]: dict(r) for r in conn.execute("SELECT * FROM crime")
+            }
+            self.assertEqual(set(rows), {"1000100"})
+            alpha = rows["1000100"]
+            self.assertEqual(alpha["year"], "2022")
+            self.assertEqual(alpha["ori"], "DE0010100")
+            self.assertEqual(alpha["agency_name"], "Alpha Police Department")
+            self.assertEqual(alpha["agency_type"], "City")
+            self.assertEqual(alpha["crime_scope"], "city")
+            self.assertEqual(alpha["violent_rate"], 10.0)
+            self.assertEqual(alpha["property_rate"], 500.0)
+            self.assertEqual(alpha["property_crimes"], 40)
             conn.close()

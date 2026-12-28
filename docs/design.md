@@ -115,6 +115,8 @@ Each metric gives a score from 0 to 100. Higher is better.
 
 - A place centroid is one point. Large or odd-shaped places get one walkability value.
 - A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
+- The property crime score is 100 at a rate of 0 and 0 at 1,600 per 100,000. The US average property crime rate is about 1,900 per 100,000, so many places score 0.
+- The `crime` table has one `year` column for both kinds. If one kind refreshes and the other fails, the old rate is labelled with the new year.
 - A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
 - A state police rate covers the troop's patrol area in the county. It is not the town's own rate.
 - The EPA index uses 2019 block groups, which follow 2010 Census block group codes. The tool joins on the 2010 block group from the Census Geocoder.

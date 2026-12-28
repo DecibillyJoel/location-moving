@@ -297,6 +297,35 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(row["violent_crimes"], 10)
             self.assertIsNone(row["months_reported"])
             self.assertIsNone(row["participated_population"])
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "1", "state": "PA", "name": "Old town, Pennsylvania",
+                        "lat": 40.0, "lon": -80.0, "population": 1000,
+                        "acs_year": "2024",
+                    }
+                ],
+                ("geoid",),
+            )
+            place = store.places(conn, ["PA"])[0]
+            self.assertEqual(place["violent_rate"], 1000.0)
+            self.assertEqual(place["ori"], "PA1")
+            self.assertEqual(place["crime_year"], "2024")
+            for key in (
+                "property_rate",
+                "property_crimes",
+                "property_months_reported",
+                "property_participated_population",
+                "property_web_rate",
+                "property_web_crimes",
+                "property_web_population",
+                "property_web_scope",
+                "property_web_source",
+                "property_web_url",
+            ):
+                self.assertIsNone(place[key])
             conn.close()
 
     def test_places_attach_crime_quality_and_web_rows(self):
