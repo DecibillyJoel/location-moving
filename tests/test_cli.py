@@ -175,6 +175,154 @@ class CliTests(unittest.TestCase):
             self.assertIsNone(store.last_fetch(conn, "fcc", "DE"))
             conn.close()
 
+    def _internet_db(self, d):
+        from pathlib import Path
+
+        from tool import store
+
+        db = Path(d) / "t.sqlite"
+        conn = store.connect(db)
+        store.upsert(
+            conn,
+            "places",
+            [
+                {
+                    "geoid": "1000100", "state": "DE", "name": "Test town", "lat": 39.0, "lon": -75.5,
+                    "population": 6000, "median_rent": 900.0, "median_income": 50000.0, "acs_year": "2024",
+                }
+            ],
+            ("geoid",),
+        )
+        return db, conn
+
+    def test_internet_command_continues_when_fcc_connection_error(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db, conn = self._internet_db(d)
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.fcc, "latest_as_of_date", side_effect=ConnectionError("down")
+            ), mock.patch.object(
+                cli.ookla, "ensure_tiles", return_value=Path(d) / "x.parquet"
+            ), mock.patch.object(
+                cli.ookla,
+                "compute_state_rows",
+                return_value=[
+                    {"geoid": "1000100", "latency_ms": 20.0, "download_kbps": 300000.0, "upload_kbps": 20000.0, "tests": 50}
+                ],
+            ):
+                code = cli.main(["internet", "--states", "DE", "--db", str(db), "--ookla-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM internet WHERE geoid = '1000100'").fetchone())
+            self.assertIsNone(row["wired_share"])
+            self.assertEqual(row["tests"], 50)
+            conn.close()
+
+    def test_internet_command_continues_when_ookla_connection_error(self):
+        import tempfile
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db, conn = self._internet_db(d)
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.fcc, "latest_as_of_date", return_value="2026-06-30"
+            ), mock.patch.object(
+                cli.fcc, "list_state_files", return_value={"10": 55}
+            ), mock.patch.object(
+                cli.fcc,
+                "fetch_state_places",
+                return_value=[{"geoid": "1000100", "wired_share": 0.9, "fast_share": 0.8}],
+            ), mock.patch.object(
+                cli.ookla, "ensure_tiles", side_effect=ConnectionError("down")
+            ):
+                code = cli.main(["internet", "--states", "DE", "--db", str(db), "--ookla-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM internet WHERE geoid = '1000100'").fetchone())
+            self.assertEqual(row["wired_share"], 0.9)
+            self.assertIsNone(row["latency_ms"])
+            conn.close()
+
+    def test_internet_command_continues_when_ookla_state_raises(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db, conn = self._internet_db(d)
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.fcc, "latest_as_of_date", return_value="2026-06-30"
+            ), mock.patch.object(
+                cli.fcc, "list_state_files", return_value={"10": 55}
+            ), mock.patch.object(
+                cli.fcc,
+                "fetch_state_places",
+                return_value=[{"geoid": "1000100", "wired_share": 0.9, "fast_share": 0.8}],
+            ), mock.patch.object(
+                cli.ookla, "ensure_tiles", return_value=Path(d) / "x.parquet"
+            ), mock.patch.object(
+                cli.ookla, "compute_state_rows", side_effect=ValueError("bad parquet")
+            ):
+                code = cli.main(["internet", "--states", "DE", "--db", str(db), "--ookla-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM internet WHERE geoid = '1000100'").fetchone())
+            self.assertEqual(row["wired_share"], 0.9)
+            conn.close()
+
+    def test_internet_command_clears_stale_fcc_columns(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db, conn = self._internet_db(d)
+            store.upsert(
+                conn,
+                "internet",
+                [{"geoid": "1000100", "wired_share": 0.5, "fast_share": 0.4, "fcc_as_of": "2025-12-31"}],
+                ("geoid",),
+            )
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.fcc, "latest_as_of_date", return_value="2026-06-30"
+            ), mock.patch.object(
+                cli.fcc, "list_state_files", return_value={"10": 55}
+            ), mock.patch.object(
+                cli.fcc, "fetch_state_places", return_value=[]
+            ), mock.patch.object(
+                cli.ookla, "ensure_tiles", return_value=Path(d) / "x.parquet"
+            ), mock.patch.object(
+                cli.ookla,
+                "compute_state_rows",
+                return_value=[
+                    {"geoid": "1000100", "latency_ms": 20.0, "download_kbps": 300000.0, "upload_kbps": 20000.0, "tests": 50}
+                ],
+            ):
+                code = cli.main(["internet", "--states", "DE", "--db", str(db), "--ookla-dir", d])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM internet WHERE geoid = '1000100'").fetchone())
+            self.assertIsNone(row["wired_share"])
+            self.assertIsNone(row["fast_share"])
+            self.assertIsNone(row["fcc_as_of"])
+            self.assertEqual(row["tests"], 50)
+            conn.close()
+
     def test_internet_command_continues_when_ookla_fails(self):
         import tempfile
         from pathlib import Path

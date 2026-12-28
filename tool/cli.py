@@ -282,6 +282,16 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
         print(f"rpp_parts: {len(rows)} rows")
 
 
+def _clear_internet_columns(conn, state, columns):
+    assignments = ", ".join(f"{column} = NULL" for column in columns)
+    conn.execute(
+        f"UPDATE internet SET {assignments} "
+        "WHERE geoid IN (SELECT geoid FROM places WHERE state = ?)",
+        (state,),
+    )
+    conn.commit()
+
+
 def cmd_internet(args) -> int:
     conn = store.connect(Path(args.db))
     today = date.today().isoformat()
@@ -298,7 +308,7 @@ def cmd_internet(args) -> int:
         try:
             as_of = fcc.latest_as_of_date(username, hash_value)
             files = fcc.list_state_files(as_of, username, hash_value)
-        except RuntimeError as exc:
+        except Exception as exc:
             print(f"warning: FCC skipped: {exc}")
             as_of = None
         if as_of is not None:
@@ -309,9 +319,10 @@ def cmd_internet(args) -> int:
                     continue
                 try:
                     rows = fcc.fetch_state_places(file_id, username, hash_value)
-                except RuntimeError as exc:
+                except Exception as exc:
                     print(f"warning: FCC skipped for {state}: {exc}")
                     continue
+                _clear_internet_columns(conn, state, ("wired_share", "fast_share", "fcc_as_of"))
                 store.upsert(
                     conn, "internet", [{**row, "fcc_as_of": as_of} for row in rows], ("geoid",)
                 )
@@ -320,13 +331,22 @@ def cmd_internet(args) -> int:
     path = None
     try:
         path = ookla.ensure_tiles(args.ookla_date, Path(args.ookla_dir))
-    except RuntimeError as exc:
+    except Exception as exc:
         print(f"warning: Ookla skipped: {exc}")
         path = None
     if path is not None:
         for state in states:
             places = [dict(r) for r in store.places(conn, [state])]
-            rows = ookla.compute_state_rows(path, places)
+            try:
+                rows = ookla.compute_state_rows(path, places)
+            except Exception as exc:
+                print(f"warning: Ookla skipped for {state}: {exc}")
+                continue
+            _clear_internet_columns(
+                conn,
+                state,
+                ("latency_ms", "download_kbps", "upload_kbps", "tests", "ookla_quarter"),
+            )
             store.upsert(
                 conn,
                 "internet",

@@ -101,7 +101,10 @@ def ensure_tiles(date: str, directory: Path, http=requests.get) -> Path:
     path = directory / tile_filename(date)
     if path.exists() and path.stat().st_size > 0:
         return path
-    response = http(file_url(date), stream=True, timeout=600)
+    try:
+        response = http(file_url(date), stream=True, timeout=600)
+    except Exception as exc:
+        raise RuntimeError(f"Ookla tile download failed: {type(exc).__name__}") from None
     try:
         response.raise_for_status()
     except Exception:

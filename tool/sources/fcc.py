@@ -25,7 +25,10 @@ REQUIRED = (
 
 def _get(url: str, username: str, hash_value: str, http) -> requests.Response:
     headers = {"username": username, "hash_value": hash_value}
-    response = http(url, headers=headers, timeout=180)
+    try:
+        response = http(url, headers=headers, timeout=180)
+    except Exception as exc:
+        raise RuntimeError(f"FCC API request failed: {type(exc).__name__}") from None
     try:
         response.raise_for_status()
     except Exception:

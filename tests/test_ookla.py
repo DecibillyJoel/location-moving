@@ -123,3 +123,11 @@ class OoklaTests(unittest.TestCase):
             self.assertEqual(rows["4261000"]["tests"], 120)
             self.assertAlmostEqual(rows["4261000"]["latency_ms"], 25.0)
             self.assertEqual(rows["0644000"]["tests"], 50)
+
+    def test_ensure_tiles_wraps_connection_error(self):
+        def http(url, **kwargs):
+            raise ConnectionError("down")
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                ookla.ensure_tiles("2026-07-01", Path(d), http=http)

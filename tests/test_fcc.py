@@ -113,3 +113,11 @@ class FccTests(unittest.TestCase):
             fcc.latest_as_of_date("user", "hash", http=http)
         self.assertIn("401", str(ctx.exception))
         self.assertNotIn("hash", str(ctx.exception))
+
+    def test_connection_error_is_runtime_error_without_credentials(self):
+        def http(url, **kwargs):
+            raise ConnectionError("boom hash_value")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            fcc.latest_as_of_date("user", "hash", http=http)
+        self.assertNotIn("hash", str(ctx.exception))
