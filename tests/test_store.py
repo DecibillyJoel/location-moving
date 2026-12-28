@@ -229,3 +229,37 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(rows["1"]["tests"], 400)
             self.assertIsNone(rows["2"]["wired_share"])
             self.assertIsNone(rows["2"]["tests"])
+
+    def test_places_attach_zillow_rent(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            places = [
+                {"geoid": "1", "state": "PA", "name": "Dormont borough, Pennsylvania", "lat": 40.0, "lon": -80.0, "population": 8000, "median_rent": 1106.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "2", "state": "PA", "name": "No rent town", "lat": 40.0, "lon": -80.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+            ]
+            store.upsert(conn, "places", places, ("geoid",))
+            store.upsert(
+                conn,
+                "zillow_rent",
+                [
+                    {
+                        "geoid": "1",
+                        "rent_1br": 812.5,
+                        "low_1br": 750.0,
+                        "high_1br": 875.0,
+                        "listings_1br": 3,
+                        "url": "https://z/750",
+                        "fetched_at": "2026-12-28",
+                    }
+                ],
+                ("geoid",),
+            )
+            rows = {r["geoid"]: dict(r) for r in store.places(conn, None)}
+            self.assertEqual(rows["1"]["zillow_rent_1br"], 812.5)
+            self.assertEqual(rows["1"]["zillow_low_1br"], 750.0)
+            self.assertEqual(rows["1"]["zillow_high_1br"], 875.0)
+            self.assertEqual(rows["1"]["zillow_listings_1br"], 3)
+            self.assertEqual(rows["1"]["zillow_url"], "https://z/750")
+            self.assertEqual(rows["1"]["zillow_fetched_at"], "2026-12-28")
+            self.assertIsNone(rows["2"]["zillow_rent_1br"])
+            self.assertIsNone(rows["2"]["zillow_fetched_at"])
