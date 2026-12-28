@@ -10,7 +10,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 - Fetch free public sources and cache them in one SQLite file.
 - Filter by a rent cap and a population floor.
-- Score and rank the rest on walkability, amenities, commutability, cost of living, violent crime, rent, and coast distance.
+- Score and rank the rest on walkability, amenities, commutability, cost of living, internet, violent crime, rent, and coast distance.
 - Show the raw value, source, and data year for one place.
 
 ## Non-goals
@@ -22,8 +22,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Constraints
 
-- Python 3.11 or later. The standard library plus `requests`.
-- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, and `HUDUSER_API_KEY`.
+- Python 3.11 or later. The standard library, `requests`, `pyosmium`, and `pyarrow`.
+- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, and `FCC_API_HASH`.
 - The tool reads keys from the environment. It never prints them.
 - A test must not call a live API. Tests pass a fake HTTP function.
 - The tool caches each source in SQLite with a fetch date.
@@ -39,7 +39,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Rent and cost of living are separate metrics.
 - Rent uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
-- Weights: rent 0.25, cost of living 0.15, amenities 0.15, commutability 0.15, walkability 0.12, crime 0.18, coast 0.00.
+- Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.15.
+- Weights: rent 0.21, internet 0.15, cost of living 0.13, amenities 0.13, commutability 0.13, walkability 0.10, crime 0.15, coast 0.00.
 
 ## Approaches
 
@@ -62,6 +63,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 7. Census CBSA delineation file `list1_2023.xlsx`. Keyless. Gives the county FIPS to CBSA code map and the area type. The tool caches the file at `data/list1_2023.xlsx` and parses it with the standard library.
 8. Census Geocoder coordinate lookup, keyless. Request: `geocoder/geographies/coordinates` with `x`, `y`, `benchmark=Public_AR_Current`, `vintage=Census2010_Current`, `format=json`. Gives the county name and the 2010 Census block. The first 12 digits of the block GEOID are the 2010 block group for the walkability lookup. The EPA walkability `GEOID20` value is the 2010 block group code.
 9. OpenStreetMap state extract from Geofabrik. Keyless file: `https://download.geofabrik.de/north-america/us/{slug}-latest.osm.pbf`. The tool downloads the file to `data/osm/` and parses it with pyosmium. It gives points of interest, walkable roads, and transit stops. The walk rules are 4.8 km/h, 1600 m reach, and a 150 m snap from the place centroid to a road node.
+10. FCC Broadband Data Collection fixed broadband summary by place. Needs `FCC_API_USERNAME` and `FCC_API_HASH` in the request headers. Requests: `https://broadbandmap.fcc.gov/api/public/map/listAsOfDates`, `/downloads/listAvailabilityData/{as_of_date}`, and `/downloads/downloadFile/availability/{file_id}/1`. The tool takes the newest `availability` as-of date (`2026-06-30` at the live check). One ZIP file per state holds the CSV. The tool reads rows where `area_data_type` is `Total`, `geography_type` is `Census Place`, and `technology` is `Cable/Fiber`. When one place has more than one `biz_res` row, it takes `R` first, then `X`, then `B`. `wired_share` is `speed_02_02`. `fast_share` is `speed_100_20`. Both are advertised shares of units, not measured speed.
+11. Ookla Open Data measured fixed broadband tiles. Keyless file: `https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=fixed/year={year}/quarter={quarter}/{date}_performance_fixed_tiles.parquet`. The tool caches the file at `data/ookla/` and reads it with pyarrow. A tile is zoom 16, about 610 m at the equator. The columns are `quadkey`, `avg_d_kbps`, `avg_u_kbps`, `avg_lat_ms`, and `tests`.
 
 ## Matching rules
 
@@ -72,6 +75,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
   4. No agency. Scope is `none`.
 - No nearest-city fallback. A nearby city's rate is not this place's rate.
 - Coast distance: the minimum great-circle distance from the place centroid to a fixed list of east-coast and Gulf reference points in `tool/coast.py`.
+- Internet tile match: the tool takes each zoom-16 tile whose center is within 2 km of the place centroid. It weights each tile value by the tile `tests` count. A place with no tile in 2 km has no Ookla value.
 
 ## Scoring
 
@@ -87,8 +91,13 @@ Each metric gives a score from 0 to 100. Higher is better.
   1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
   2. Nonmetropolitan portion of the state (`{state_fips}999`).
   3. State (`SARPP`).
+- Internet: a weighted mean of four parts. The part weights are wired share 30, fast share 30, latency 25, and test volume 15. A missing part drops out and the other part weights are divided by their sum. Every part is missing gives no value.
+  - Wired share: `100 * wired_share`.
+  - Fast share: `100 * fast_share`.
+  - Latency: `clamp(100 * (80 - ms) / 60)`. 20 ms or less gives 100. 80 ms or more gives 0.
+  - Test volume: `clamp(100 * log10(1 + tests) / log10(1001))`. 1000 tests gives 100.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Total: weighted sum. Defaults are rent 0.25, cost of living 0.15, amenities 0.15, commutability 0.15, walkability 0.12, violent crime 0.18, coast 0.00.
+- Total: weighted sum. Defaults are rent 0.21, internet 0.15, cost of living 0.13, amenities 0.13, commutability 0.13, walkability 0.10, violent crime 0.15, coast 0.00.
 - The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
 - A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
@@ -110,6 +119,12 @@ Each metric gives a score from 0 to 100. Higher is better.
 - A place with no road node within 150 m of its centroid gets no amenities and no commutability value.
 - The tool reads one state extract at a time. A place near a state border loses roads and points of interest in the neighbor state.
 - EPA `D4A` is shown only. EPA `D4C` is a 2019 block-group value for weekday morning service.
+- FCC shares are advertised availability. They do not measure delivered speed or outages.
+- FCC data has no provider count at place level. The tool does not score redundancy.
+- A place with no FCC row uses the Ookla parts only. A place with no Ookla tile in 2 km uses the FCC parts only.
+- Ookla tiles are zoom 16 and about 610 m wide. A tile can overlap a place edge and a nearby larger place.
+- Ookla tile values come from speed tests on any fixed connection. A few tests can skew a small place.
+- Ookla licenses the open data as CC BY-NC-SA 4.0.
 
 ## Open items for the builder
 
