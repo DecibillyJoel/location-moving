@@ -16,13 +16,18 @@ class FakeResponse:
         return None
 
 
-def summarized_payload(counts, population, name="Pittsburgh Bureau of Police"):
-    return {
+def summarized_payload(counts, population, name="Pittsburgh Bureau of Police", participated=None):
+    payload = {
         "offenses": {
             "actuals": {f"{name} Offenses": {f"{m}-2024": c for m, c in zip(MONTHS, counts)}}
         },
         "populations": {"population": {name: {f"{m}-2024": population for m in MONTHS}}},
     }
+    if participated is not None:
+        payload["populations"]["participated_population"] = {
+            name: {f"{m}-2024": p for m, p in zip(MONTHS, participated)}
+        }
+    return payload
 
 
 class CrimeTests(unittest.TestCase):
@@ -36,8 +41,52 @@ class CrimeTests(unittest.TestCase):
             http=lambda *a, **k: FakeResponse(payload),
         )
         self.assertEqual(
-            got, {"violent_crimes": 12, "agency_population": 100000, "violent_rate": 12.0}
+            got,
+            {
+                "violent_crimes": 12,
+                "agency_population": 100000,
+                "violent_rate": 12.0,
+                "months_reported": 12,
+                "participated_population": None,
+            },
         )
+
+    def test_fetch_violent_counts_numeric_months_only(self):
+        counts = [5, 4, None, None, 3, None, None, None, None, None, None, None]
+        payload = summarized_payload(counts, 100000)
+        got = crime.fetch_violent(
+            "PA0260100",
+            "Pittsburgh Bureau of Police",
+            2024,
+            "KEY",
+            http=lambda *a, **k: FakeResponse(payload),
+        )
+        self.assertEqual(got["violent_crimes"], 12)
+        self.assertEqual(got["months_reported"], 3)
+
+    def test_fetch_violent_reads_participated_population(self):
+        payload = summarized_payload([1] * 12, 120000, participated=[100000] * 12)
+        got = crime.fetch_violent(
+            "PA0260100",
+            "Pittsburgh Bureau of Police",
+            2024,
+            "KEY",
+            http=lambda *a, **k: FakeResponse(payload),
+        )
+        self.assertEqual(got["participated_population"], 100000)
+
+    def test_fetch_violent_all_null_months(self):
+        payload = summarized_payload([None] * 12, 100000)
+        got = crime.fetch_violent(
+            "PA0260100",
+            "Pittsburgh Bureau of Police",
+            2024,
+            "KEY",
+            http=lambda *a, **k: FakeResponse(payload),
+        )
+        self.assertIsNone(got["violent_crimes"])
+        self.assertIsNone(got["violent_rate"])
+        self.assertEqual(got["months_reported"], 0)
 
     def test_fetch_agencies_flattens_county_dict(self):
         payload = {

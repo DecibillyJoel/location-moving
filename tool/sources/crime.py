@@ -132,18 +132,31 @@ def fetch_violent(
     if monthly is None:
         matches = [v for k, v in actuals.items() if k.endswith(" Offenses")]
         monthly = matches[0] if matches else {}
-    numeric = [v for v in monthly.values() if isinstance(v, (int, float))]
+    numeric = [
+        v for v in monthly.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
+    ]
     violent = int(sum(numeric)) if numeric else None
+    months_reported = len(numeric)
 
     populations = (data.get("populations") or {}).get("population") or {}
     agency_population = populations.get(agency_name) or {}
     values = [v for v in agency_population.values() if isinstance(v, (int, float))]
     population = int(max(values)) if values else 0
     rate = violent / population * 100000 if population and violent is not None else None
+    participated_map = (data.get("populations") or {}).get("participated_population") or {}
+    participated_months = participated_map.get(agency_name) or {}
+    participated_values = [
+        v
+        for v in participated_months.values()
+        if isinstance(v, (int, float)) and not isinstance(v, bool)
+    ]
+    participated_population = int(max(participated_values)) if participated_values else None
     return {
         "violent_crimes": violent,
         "agency_population": population,
         "violent_rate": rate,
+        "months_reported": months_reported,
+        "participated_population": participated_population,
     }
 
 
