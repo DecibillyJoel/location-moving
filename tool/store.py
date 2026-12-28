@@ -45,7 +45,22 @@ CREATE TABLE IF NOT EXISTS crime (
     violent_crimes INTEGER,
     agency_population INTEGER,
     violent_rate REAL,
-    year TEXT
+    year TEXT,
+    months_reported INTEGER,
+    participated_population INTEGER
+);
+CREATE TABLE IF NOT EXISTS crime_web (
+    geoid TEXT PRIMARY KEY,
+    year TEXT,
+    violent_crimes INTEGER,
+    population INTEGER,
+    rate_per_100k REAL,
+    scope TEXT,
+    source_name TEXT,
+    source_url TEXT,
+    notes TEXT,
+    status TEXT,
+    fetched_at TEXT
 );
 CREATE TABLE IF NOT EXISTS bea_rpp (
     state TEXT PRIMARY KEY,
@@ -114,8 +129,10 @@ DATA_TABLES = {
     "rpp_parts",
     "internet",
     "zillow_rent",
+    "crime_web",
 }
 WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
+CRIME_NEW_COLUMNS = (("months_reported", "INTEGER"), ("participated_population", "INTEGER"))
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -128,6 +145,10 @@ def connect(path: Path) -> sqlite3.Connection:
     for column in WALKABILITY_NEW_COLUMNS:
         if column not in names:
             conn.execute(f"ALTER TABLE walkability ADD COLUMN {column} REAL")
+    crime_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
+    for column, kind in CRIME_NEW_COLUMNS:
+        if column not in crime_names:
+            conn.execute(f"ALTER TABLE crime ADD COLUMN {column} {kind}")
     conn.commit()
     return conn
 
@@ -186,6 +207,13 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
         "a.essentials, a.grocery_walk_m, a.pharmacy_walk_m, a.transit_walk_m, "
         "c.violent_rate, c.ori, "
         "c.agency_name, c.crime_scope, c.year AS crime_year, "
+        "c.months_reported AS crime_months_reported, "
+        "c.participated_population AS crime_participated_population, "
+        "c.agency_population AS crime_agency_population, "
+        "cw.rate_per_100k AS crime_web_rate, cw.violent_crimes AS crime_web_violent, "
+        "cw.population AS crime_web_population, cw.scope AS crime_web_scope, "
+        "cw.source_name AS crime_web_source, cw.source_url AS crime_web_url, "
+        "cw.fetched_at AS crime_web_fetched_at, "
         "i.wired_share, i.fast_share, i.latency_ms, i.download_kbps, i.upload_kbps, i.tests, "
         "z.rent_1br AS zillow_rent_1br, z.low_1br AS zillow_low_1br, "
         "z.high_1br AS zillow_high_1br, z.listings_1br AS zillow_listings_1br, "
@@ -195,7 +223,8 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
         "LEFT JOIN amenities a ON a.geoid = p.geoid "
         "LEFT JOIN crime c ON c.geoid = p.geoid "
         "LEFT JOIN internet i ON i.geoid = p.geoid "
-        "LEFT JOIN zillow_rent z ON z.geoid = p.geoid"
+        "LEFT JOIN zillow_rent z ON z.geoid = p.geoid "
+        "LEFT JOIN crime_web cw ON cw.geoid = p.geoid"
     )
     params: list[str] = []
     if states:

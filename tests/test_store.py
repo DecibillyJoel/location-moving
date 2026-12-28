@@ -263,3 +263,91 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(rows["1"]["zillow_fetched_at"], "2026-12-28")
             self.assertIsNone(rows["2"]["zillow_rent_1br"])
             self.assertIsNone(rows["2"]["zillow_fetched_at"])
+
+    def test_connect_migrates_crime_quality_columns_and_crime_web(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.sqlite"
+            raw = sqlite3.connect(path)
+            raw.executescript(
+                "CREATE TABLE crime (geoid TEXT PRIMARY KEY, ori TEXT, agency_name TEXT, "
+                "agency_type TEXT, crime_scope TEXT, violent_crimes INTEGER, "
+                "agency_population INTEGER, violent_rate REAL, year TEXT);"
+                "CREATE TABLE walkability (geoid TEXT PRIMARY KEY, nat_walk_ind REAL, "
+                "block_group TEXT);"
+            )
+            raw.close()
+            conn = store.connect(path)
+            crime_cols = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
+            self.assertIn("months_reported", crime_cols)
+            self.assertIn("participated_population", crime_cols)
+            tables = {
+                row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            self.assertIn("crime_web", tables)
+            conn.close()
+
+    def test_places_attach_crime_quality_and_web_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "1", "state": "GA", "name": "Savannah city, Georgia",
+                        "lat": 32.08, "lon": -81.09, "population": 147000,
+                        "median_rent": 1200.0, "median_income": 50000.0, "acs_year": "2024",
+                    },
+                    {
+                        "geoid": "2", "state": "GA", "name": "No crime town, Georgia",
+                        "lat": 32.0, "lon": -81.0, "population": 6000,
+                        "median_rent": 900.0, "median_income": 50000.0, "acs_year": "2024",
+                    },
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "1", "ori": "GA0250100",
+                        "agency_name": "Savannah Police Department", "agency_type": "City",
+                        "crime_scope": "city", "violent_crimes": 76,
+                        "agency_population": 241780, "violent_rate": 31.4, "year": "2024",
+                        "months_reported": 12, "participated_population": 241780,
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime_web",
+                [
+                    {
+                        "geoid": "1", "year": "2024", "violent_crimes": 984,
+                        "population": 241780, "rate_per_100k": 407.0, "scope": "city",
+                        "source_name": "SPD 2024", "source_url": "https://savannahpd.org/x.pdf",
+                        "notes": "", "status": "ok", "fetched_at": "2026-12-28",
+                    }
+                ],
+                ("geoid",),
+            )
+            rows = {r["geoid"]: dict(r) for r in store.places(conn, None)}
+            row = rows["1"]
+            self.assertEqual(row["crime_months_reported"], 12)
+            self.assertEqual(row["crime_participated_population"], 241780)
+            self.assertEqual(row["crime_agency_population"], 241780)
+            self.assertEqual(row["crime_web_rate"], 407.0)
+            self.assertEqual(row["crime_web_violent"], 984)
+            self.assertEqual(row["crime_web_population"], 241780)
+            self.assertEqual(row["crime_web_scope"], "city")
+            self.assertEqual(row["crime_web_source"], "SPD 2024")
+            self.assertEqual(row["crime_web_url"], "https://savannahpd.org/x.pdf")
+            self.assertEqual(row["crime_web_fetched_at"], "2026-12-28")
+            other = rows["2"]
+            self.assertIsNone(other["crime_months_reported"])
+            self.assertIsNone(other["crime_web_rate"])
+            self.assertIsNone(other["crime_web_fetched_at"])
