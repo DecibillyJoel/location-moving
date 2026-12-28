@@ -49,7 +49,7 @@ def _rent_value(record: dict) -> tuple[float | None, str | None]:
     return None, None
 
 
-def _sub_scores(record: dict, rent_cap: float) -> dict:
+def _sub_scores(record: dict, rent_cap: float, weights: dict[str, float] | None = None) -> dict:
     walk = record.get("nat_walk_ind")
     rent = _rent_value(record)[0]
     rate = record.get("violent_rate")
@@ -76,7 +76,7 @@ def _sub_scores(record: dict, rent_cap: float) -> dict:
         record.get("latency_ms"),
         record.get("tests"),
     )
-    return {
+    sub = {
         "walkability": score.walkability_score(walk) if walk is not None else None,
         "amenities": amenities,
         "commutability": commutability,
@@ -86,6 +86,8 @@ def _sub_scores(record: dict, rent_cap: float) -> dict:
         "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
         "coast": score.coast_score(km) if km is not None else None,
     }
+    sub["well_roundedness"] = score.well_roundedness_score(sub, weights)
+    return sub
 
 
 def _rent_candidates(
@@ -97,7 +99,7 @@ def _rent_candidates(
         record = dict(place)
         if (record.get("population") or 0) < min_pop:
             continue
-        sub = _sub_scores(record, rent_cap)
+        sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS)
         if all(value is None for value in sub.values()):
             continue
         ranked.append((round(score.available_total(sub), 2), record))
@@ -143,7 +145,7 @@ def build_rank_rows(
             record.get("latency_ms"),
             record.get("tests"),
         )
-        sub = _sub_scores(record, rent_cap)
+        sub = _sub_scores(record, rent_cap, weights)
         if all(value is None for value in sub.values()):
             continue
         rows.append(
@@ -190,6 +192,9 @@ def build_rank_rows(
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
+                "well_roundedness_score": (
+                    round(sub["well_roundedness"], 1) if sub["well_roundedness"] is not None else None
+                ),
                 "total_score": round(score.available_total(sub, weights), 2),
                 "partial": any(
                     value is None and weights.get(key, 0) > 0 for key, value in sub.items()
@@ -616,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_rank = sub.add_parser("rank", help="score and rank cached places")
     p_rank.add_argument("--states", required=True)
-    p_rank.add_argument("--wage", type=float, default=18.0)
+    p_rank.add_argument("--wage", type=float, default=20.0)
     p_rank.add_argument("--hours", type=float, default=40.0)
     p_rank.add_argument("--rent-share", type=float, default=0.30)
     p_rank.add_argument("--min-pop", type=int, default=5000)
@@ -628,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rent = sub.add_parser("rent", help="fetch zillow 1-bedroom asking rents for top places")
     p_rent.add_argument("--states", required=True)
     p_rent.add_argument("--top", type=int, default=100)
-    p_rent.add_argument("--wage", type=float, default=18.0)
+    p_rent.add_argument("--wage", type=float, default=20.0)
     p_rent.add_argument("--hours", type=float, default=40.0)
     p_rent.add_argument("--rent-share", type=float, default=0.30)
     p_rent.add_argument("--min-pop", type=int, default=5000)

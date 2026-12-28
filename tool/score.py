@@ -4,13 +4,14 @@ from __future__ import annotations
 import math
 
 DEFAULT_WEIGHTS = {
-    "walkability": 0.10,
-    "amenities": 0.13,
-    "commutability": 0.13,
-    "cost_of_living": 0.13,
-    "crime": 0.15,
-    "rent": 0.21,
-    "internet": 0.15,
+    "well_roundedness": 0.5,
+    "rent": 0.13,
+    "crime": 0.075,
+    "internet": 0.075,
+    "amenities": 0.065,
+    "commutability": 0.065,
+    "cost_of_living": 0.065,
+    "walkability": 0.025,
     "coast": 0.0,
 }
 AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
@@ -21,6 +22,7 @@ LATENCY_WORST_MS = 80.0
 TESTS_TARGET = 1000
 WALK_M_PER_MIN = 80.0
 CRIME_RATE_CEILING = 250
+RENT_FLOOR = 500.0
 
 
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -40,8 +42,10 @@ def crime_score(rate_per_100k: float) -> float:
 
 
 def rent_score(rent: float, rent_cap: float) -> float:
-    """Return 100 at zero rent and 0 at or above the rent cap."""
-    return clamp(100 * (1 - rent / rent_cap))
+    """Return 100 at or below $500 rent and 0 at or above the rent cap."""
+    if rent_cap <= RENT_FLOOR:
+        return 100.0 if rent <= RENT_FLOOR else 0.0
+    return clamp(100 * (rent_cap - rent) / (rent_cap - RENT_FLOOR))
 
 
 def coast_score(distance_km: float) -> float:
@@ -115,6 +119,19 @@ def commutability_score(
         parts["transit_freq"] = min(1.0, transit_freq / 20) * 100
     total_weight = sum(COMMUTE_PART_WEIGHTS[key] for key in parts)
     return sum(parts[key] * COMMUTE_PART_WEIGHTS[key] for key in parts) / total_weight
+
+
+def well_roundedness_score(
+    scores: dict[str, float | None], weights: dict[str, float] | None = None
+) -> float | None:
+    """Return the lowest score among the present metrics with a positive weight."""
+    weights = weights or DEFAULT_WEIGHTS
+    values = [
+        value
+        for key, value in scores.items()
+        if key != "well_roundedness" and value is not None and weights.get(key, 0) > 0
+    ]
+    return min(values) if values else None
 
 
 def total_score(scores: dict[str, float], weights: dict[str, float] | None = None) -> float:

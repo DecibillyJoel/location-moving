@@ -60,17 +60,46 @@ class CliTests(unittest.TestCase):
             + 0.15 * (100 * math.log10(501) / math.log10(1001))
         )
         self.assertAlmostEqual(r["internet_score"], expected_internet, places=1)
+        self.assertAlmostEqual(r["well_roundedness_score"], 0.0, places=1)
         expected = (
-            0.10 * r["walkability_score"]
-            + 0.13 * r["amenities_score"]
-            + 0.13 * r["commutability_score"]
-            + 0.13 * r["cost_of_living_score"]
-            + 0.15 * r["internet_score"]
-            + 0.15 * r["crime_score"]
-            + 0.21 * r["rent_score"]
+            0.5 * r["well_roundedness_score"]
+            + 0.025 * r["walkability_score"]
+            + 0.065 * r["amenities_score"]
+            + 0.065 * r["commutability_score"]
+            + 0.065 * r["cost_of_living_score"]
+            + 0.075 * r["internet_score"]
+            + 0.075 * r["crime_score"]
+            + 0.13 * r["rent_score"]
         )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
+
+    def test_rank_adds_well_roundedness_as_lowest_score(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=600.0)], wage=20, hours=40, rent_share=0.30)
+        r = rows[0]
+        self.assertAlmostEqual(r["well_roundedness_score"], r["cost_of_living_score"], places=1)
+        self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
+
+    def test_rank_default_wage_is_twenty(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = cli.main(["rank", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            self.assertIn("rent cap: $1,040/mo", out.getvalue())
 
     def test_rank_marks_missing_internet_as_partial(self):
         from tool.cli import build_rank_rows
@@ -406,7 +435,9 @@ class CliTests(unittest.TestCase):
     def test_rent_score_scales_to_zero_at_cap(self):
         from tool.cli import build_rank_rows
 
-        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=650.0)], wage=25, hours=40, rent_share=0.30)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=500.0)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 100.0, places=1)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=900.0)], wage=25, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["rent_score"], 50.0, places=1)
         rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1300.0)], wage=25, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["rent_score"], 0.0, places=1)
@@ -805,7 +836,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(r["zillow_rent_1br"], 812.5)
         self.assertEqual(r["zillow_low_1br"], 750.0)
         self.assertEqual(r["zillow_listings_1br"], 2)
-        self.assertAlmostEqual(r["rent_score"], round(100 * (1 - 812.5 / 936), 1), places=1)
+        self.assertAlmostEqual(r["rent_score"], round(100 * (936 - 812.5) / (936 - 500), 1), places=1)
 
     def test_rank_falls_back_to_fmr_without_zillow(self):
         from tool.cli import build_rank_rows

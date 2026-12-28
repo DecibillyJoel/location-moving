@@ -32,7 +32,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 - States: GA and PA first. Add other states by flag later.
 - Coast: a weight, not a filter.
-- Budget: one renter, $16 to $20 per hour. Default wage $18 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($936 per month).
+- Budget: one renter, $20 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($1,040 per month).
 - No commute anchor. The job is remote.
 - Move date: open.
 - Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability.
@@ -40,7 +40,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
 - Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.15.
-- Weights: rent 0.21, internet 0.15, cost of living 0.13, amenities 0.13, commutability 0.13, walkability 0.10, crime 0.15, coast 0.00.
+- Weights: well-roundedness 0.50, rent 0.13, internet 0.075, crime 0.075, cost of living 0.065, amenities 0.065, commutability 0.065, walkability 0.025, coast 0.00.
+- Well-roundedness is the lowest score among the present metrics with a weight above zero. It does not include coast.
 
 ## Approaches
 
@@ -88,7 +89,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
 - Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
-- Rent: `100 * (1 - rent / rent_cap)`, clamped to 0 to 100. The value is the Zillow 1-bedroom rent when present, else the HUD 1-bedroom county FMR. Rent at the cap gives 0.
+- Rent: `clamp(100 * (rent_cap - rent) / (rent_cap - 500))`. Rent at $500 or less gives 100. Rent at the cap gives 0. The value is the Zillow 1-bedroom rent when present, else the HUD 1-bedroom county FMR.
 - Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
 - Cost of living resolution order. The tool takes the first level with a full index:
   1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
@@ -100,7 +101,8 @@ Each metric gives a score from 0 to 100. Higher is better.
   - Latency: `clamp(100 * (80 - ms) / 60)`. 20 ms or less gives 100. 80 ms or more gives 0.
   - Test volume: `clamp(100 * log10(1 + tests) / log10(1001))`. 1000 tests gives 100.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Total: weighted sum. Defaults are rent 0.21, internet 0.15, cost of living 0.13, amenities 0.13, commutability 0.13, walkability 0.10, violent crime 0.15, coast 0.00.
+- Well-roundedness: the lowest score among the present metrics with a weight above zero. Coast does not count because its weight is zero. A missing metric drops out. Every metric missing gives no value.
+- Total: weighted sum. Defaults are well-roundedness 0.50, rent 0.13, internet 0.075, violent crime 0.075, cost of living 0.065, amenities 0.065, commutability 0.065, walkability 0.025, coast 0.00.
 - The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
 - A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.

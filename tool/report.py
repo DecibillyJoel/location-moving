@@ -47,6 +47,7 @@ COLUMNS = [
     "crime_score",
     "rent_score",
     "coast_score",
+    "well_roundedness_score",
     "total_score",
     "partial",
     "acs_year",
