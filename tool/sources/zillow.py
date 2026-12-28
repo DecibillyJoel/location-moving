@@ -45,7 +45,11 @@ def pick_prices(items: list[dict]) -> list[dict]:
             continue
         if item.get("bedrooms") != 1:
             continue
-        price = (item.get("price") or {}).get("value")
+        price = item.get("price")
+        if isinstance(price, dict):
+            price = price.get("value")
+        else:
+            price = item.get("price.value")
         if isinstance(price, bool) or not isinstance(price, (int, float)):
             continue
         rows.append({"price": float(price), "url": item.get("url")})

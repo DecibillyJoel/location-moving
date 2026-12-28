@@ -66,6 +66,20 @@ class ZillowTests(unittest.TestCase):
             ],
         )
 
+    def test_pick_prices_reads_flattened_price_value(self):
+        items = [
+            {"_type": "property", "bedrooms": 1, "price.value": 750, "url": "https://z/750"},
+            {"_type": "property", "bedrooms": 1, "price.value": 875, "url": "https://z/875"},
+            {"_type": "propertyGroup", "minPrice": 895, "url": "https://z/group"},
+        ]
+        self.assertEqual(
+            zillow.pick_prices(items),
+            [
+                {"price": 750.0, "url": "https://z/750"},
+                {"price": 875.0, "url": "https://z/875"},
+            ],
+        )
+
     def test_row_for_uses_two_cheapest(self):
         self.assertEqual(
             zillow.row_for("4219576", ITEMS, "2026-12-28"),
