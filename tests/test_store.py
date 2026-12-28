@@ -362,3 +362,83 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(other["crime_months_reported"])
             self.assertIsNone(other["crime_web_rate"])
             self.assertIsNone(other["crime_web_fetched_at"])
+
+    def test_connect_migrates_property_crime_and_web_columns(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
+        from tool import store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "old.sqlite"
+            conn = sqlite3.connect(db)
+            conn.executescript(
+                "CREATE TABLE crime (geoid TEXT PRIMARY KEY, ori TEXT, agency_name TEXT, "
+                "agency_type TEXT, crime_scope TEXT, violent_crimes INTEGER, "
+                "agency_population INTEGER, violent_rate REAL, year TEXT);"
+                "CREATE TABLE crime_web (geoid TEXT PRIMARY KEY, year TEXT, "
+                "violent_crimes INTEGER, population INTEGER, rate_per_100k REAL, "
+                "scope TEXT, source_name TEXT, source_url TEXT, notes TEXT, "
+                "status TEXT, fetched_at TEXT);"
+            )
+            conn.commit()
+            conn.close()
+            conn = store.connect(db)
+            crime_cols = {r["name"] for r in conn.execute("PRAGMA table_info(crime)")}
+            web_cols = {r["name"] for r in conn.execute("PRAGMA table_info(crime_web)")}
+            conn.close()
+        for column in (
+            "property_crimes", "property_rate", "property_months_reported",
+            "property_participated_population",
+        ):
+            self.assertIn(column, crime_cols)
+        for column in (
+            "property_crimes", "property_population", "property_rate_per_100k",
+            "property_scope", "property_source_name", "property_source_url",
+        ):
+            self.assertIn(column, web_cols)
+
+    def test_places_attach_property_crime_and_web_rows(self):
+        from tool import store
+
+        conn = store.connect(Path(":memory:"))
+        store.upsert(
+            conn, "places",
+            [{"geoid": "1", "state": "PA", "name": "Dormont borough, Pennsylvania",
+              "lat": 40.39, "lon": -80.0, "population": 8000, "acs_year": "2024"}],
+            ("geoid",),
+        )
+        store.upsert(
+            conn, "crime",
+            [{"geoid": "1", "ori": "PA0260100", "agency_name": "Dormont Police",
+              "agency_type": "Borough", "crime_scope": "city", "violent_crimes": 2,
+              "agency_population": 8000, "violent_rate": 25.0, "year": "2024",
+              "months_reported": 12, "participated_population": 8000,
+              "property_crimes": 40, "property_rate": 500.0,
+              "property_months_reported": 12, "property_participated_population": 8000}],
+            ("geoid",),
+        )
+        store.upsert(
+            conn, "crime_web",
+            [{"geoid": "1", "year": "2024", "violent_crimes": 2, "population": 8000,
+              "rate_per_100k": 25.0, "scope": "city", "source_name": "DPD",
+              "source_url": "https://x", "notes": "", "status": "ok",
+              "fetched_at": "2026-12-28", "property_crimes": 40,
+              "property_population": 8000, "property_rate_per_100k": 500.0,
+              "property_scope": "city", "property_source_name": "DPD",
+              "property_source_url": "https://p"}],
+            ("geoid",),
+        )
+        row = store.places(conn, ["PA"])[0]
+        conn.close()
+        self.assertEqual(row["property_rate"], 500.0)
+        self.assertEqual(row["property_crimes"], 40)
+        self.assertEqual(row["property_months_reported"], 12)
+        self.assertEqual(row["property_participated_population"], 8000)
+        self.assertEqual(row["property_web_rate"], 500.0)
+        self.assertEqual(row["property_web_crimes"], 40)
+        self.assertEqual(row["property_web_population"], 8000)
+        self.assertEqual(row["property_web_scope"], "city")
+        self.assertEqual(row["property_web_source"], "DPD")
+        self.assertEqual(row["property_web_url"], "https://p")

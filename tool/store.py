@@ -47,7 +47,11 @@ CREATE TABLE IF NOT EXISTS crime (
     violent_rate REAL,
     year TEXT,
     months_reported INTEGER,
-    participated_population INTEGER
+    participated_population INTEGER,
+    property_crimes INTEGER,
+    property_rate REAL,
+    property_months_reported INTEGER,
+    property_participated_population INTEGER
 );
 CREATE TABLE IF NOT EXISTS crime_web (
     geoid TEXT PRIMARY KEY,
@@ -60,7 +64,13 @@ CREATE TABLE IF NOT EXISTS crime_web (
     source_url TEXT,
     notes TEXT,
     status TEXT,
-    fetched_at TEXT
+    fetched_at TEXT,
+    property_crimes INTEGER,
+    property_population INTEGER,
+    property_rate_per_100k REAL,
+    property_scope TEXT,
+    property_source_name TEXT,
+    property_source_url TEXT
 );
 CREATE TABLE IF NOT EXISTS bea_rpp (
     state TEXT PRIMARY KEY,
@@ -132,7 +142,22 @@ DATA_TABLES = {
     "crime_web",
 }
 WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
-CRIME_NEW_COLUMNS = (("months_reported", "INTEGER"), ("participated_population", "INTEGER"))
+CRIME_NEW_COLUMNS = (
+    ("months_reported", "INTEGER"),
+    ("participated_population", "INTEGER"),
+    ("property_crimes", "INTEGER"),
+    ("property_rate", "REAL"),
+    ("property_months_reported", "INTEGER"),
+    ("property_participated_population", "INTEGER"),
+)
+CRIME_WEB_NEW_COLUMNS = (
+    ("property_crimes", "INTEGER"),
+    ("property_population", "INTEGER"),
+    ("property_rate_per_100k", "REAL"),
+    ("property_scope", "TEXT"),
+    ("property_source_name", "TEXT"),
+    ("property_source_url", "TEXT"),
+)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -149,6 +174,10 @@ def connect(path: Path) -> sqlite3.Connection:
     for column, kind in CRIME_NEW_COLUMNS:
         if column not in crime_names:
             conn.execute(f"ALTER TABLE crime ADD COLUMN {column} {kind}")
+    web_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime_web)")}
+    for column, kind in CRIME_WEB_NEW_COLUMNS:
+        if column not in web_names:
+            conn.execute(f"ALTER TABLE crime_web ADD COLUMN {column} {kind}")
     conn.commit()
     return conn
 
@@ -210,10 +239,18 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
         "c.months_reported AS crime_months_reported, "
         "c.participated_population AS crime_participated_population, "
         "c.agency_population AS crime_agency_population, "
+        "c.property_rate, c.property_crimes, c.property_months_reported, "
+        "c.property_participated_population, "
         "cw.rate_per_100k AS crime_web_rate, cw.violent_crimes AS crime_web_violent, "
         "cw.population AS crime_web_population, cw.scope AS crime_web_scope, "
         "cw.source_name AS crime_web_source, cw.source_url AS crime_web_url, "
         "cw.fetched_at AS crime_web_fetched_at, "
+        "cw.property_crimes AS property_web_crimes, "
+        "cw.property_population AS property_web_population, "
+        "cw.property_rate_per_100k AS property_web_rate, "
+        "cw.property_scope AS property_web_scope, "
+        "cw.property_source_name AS property_web_source, "
+        "cw.property_source_url AS property_web_url, "
         "i.wired_share, i.fast_share, i.latency_ms, i.download_kbps, i.upload_kbps, i.tests, "
         "z.rent_1br AS zillow_rent_1br, z.low_1br AS zillow_low_1br, "
         "z.high_1br AS zillow_high_1br, z.listings_1br AS zillow_listings_1br, "
