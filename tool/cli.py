@@ -49,7 +49,12 @@ def _rent_value(record: dict) -> tuple[float | None, str | None]:
     return None, None
 
 
-def _sub_scores(record: dict, rent_cap: float, weights: dict[str, float] | None = None) -> dict:
+def _sub_scores(
+    record: dict,
+    rent_cap: float,
+    weights: dict[str, float] | None = None,
+    zero_rent: float | None = None,
+) -> dict:
     walk = record.get("nat_walk_ind")
     rent = _rent_value(record)[0]
     rate = record.get("violent_rate")
@@ -83,7 +88,7 @@ def _sub_scores(record: dict, rent_cap: float, weights: dict[str, float] | None 
         "cost_of_living": cost_score,
         "internet": internet,
         "crime": score.crime_score(rate) if rate is not None else None,
-        "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
+        "rent": score.rent_score(rent, rent_cap, zero_rent) if rent is not None else None,
         "coast": score.coast_score(km) if km is not None else None,
     }
     sub["well_roundedness"] = score.well_roundedness_score(sub, weights)
@@ -94,12 +99,13 @@ def _rent_candidates(
     conn, states: list[str], wage: float, hours: float, rent_share: float, min_pop: int, top: int
 ) -> list[dict]:
     rent_cap = score.rent_cap_for(wage, hours, rent_share)
+    zero_rent = score.rent_cap_for(wage, hours, score.RENT_ZERO_SHARE)
     ranked = []
     for place in store.places(conn, states):
         record = dict(place)
         if (record.get("population") or 0) < min_pop:
             continue
-        sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS)
+        sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS, zero_rent)
         if all(value is None for value in sub.values()):
             continue
         ranked.append((round(score.available_total(sub), 2), record))
@@ -116,6 +122,7 @@ def build_rank_rows(
 ) -> list[dict]:
     weights = weights or score.DEFAULT_WEIGHTS
     rent_cap = score.rent_cap_for(wage, hours, rent_share)
+    zero_rent = score.rent_cap_for(wage, hours, score.RENT_ZERO_SHARE)
     rows = []
     for place in places:
         record = dict(place)
@@ -145,7 +152,7 @@ def build_rank_rows(
             record.get("latency_ms"),
             record.get("tests"),
         )
-        sub = _sub_scores(record, rent_cap, weights)
+        sub = _sub_scores(record, rent_cap, weights, zero_rent)
         if all(value is None for value in sub.values()):
             continue
         rows.append(

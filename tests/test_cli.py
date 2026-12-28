@@ -49,7 +49,7 @@ class CliTests(unittest.TestCase):
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
-        self.assertAlmostEqual(r["rent_score"], 0.0, places=1)
+        self.assertAlmostEqual(r["rent_score"], 66.3, places=1)
         self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
         self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
         self.assertAlmostEqual(r["commutability_score"], 100.0, places=1)
@@ -60,7 +60,7 @@ class CliTests(unittest.TestCase):
             + 0.15 * (100 * math.log10(501) / math.log10(1001))
         )
         self.assertAlmostEqual(r["internet_score"], expected_internet, places=1)
-        self.assertAlmostEqual(r["well_roundedness_score"], 0.0, places=1)
+        self.assertAlmostEqual(r["well_roundedness_score"], 55.0, places=1)
         expected = (
             0.5 * r["well_roundedness_score"]
             + 0.025 * r["walkability_score"]
@@ -432,16 +432,18 @@ class CliTests(unittest.TestCase):
         self.assertAlmostEqual(rows[0]["commutability_score"], 100.0, places=1)
         self.assertFalse(rows[0]["partial"])
 
-    def test_rent_score_scales_to_zero_at_cap(self):
+    def test_rent_score_scales_to_zero_at_half_wage(self):
         from tool.cli import build_rank_rows
 
         rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=500.0)], wage=25, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["rent_score"], 100.0, places=1)
-        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=900.0)], wage=25, hours=40, rent_share=0.30)
-        self.assertAlmostEqual(rows[0]["rent_score"], 50.0, places=1)
         rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1300.0)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 100.0, places=1)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1733.33)], wage=25, hours=40, rent_share=0.30)
+        self.assertAlmostEqual(rows[0]["rent_score"], 50.0, places=1)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=2166.67)], wage=25, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["rent_score"], 0.0, places=1)
-        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=1500.0)], wage=25, hours=40, rent_share=0.30)
+        rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=2500.0)], wage=25, hours=40, rent_share=0.30)
         self.assertAlmostEqual(rows[0]["rent_score"], 0.0, places=1)
 
     def test_rank_excludes_zero_rent_rows_when_filter_set(self):
@@ -477,7 +479,7 @@ class CliTests(unittest.TestCase):
                 "fmr",
                 [
                     {"county_fips": "42003", "state": "PA", "fmr_1br": 900.0, "fmr_2br": 1100.0, "year": "2027"},
-                    {"county_fips": "42005", "state": "PA", "fmr_1br": 1100.0, "fmr_2br": 1300.0, "year": "2027"},
+                    {"county_fips": "42005", "state": "PA", "fmr_1br": 1800.0, "fmr_2br": 1300.0, "year": "2027"},
                 ],
                 ("county_fips",),
             )
@@ -836,7 +838,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(r["zillow_rent_1br"], 812.5)
         self.assertEqual(r["zillow_low_1br"], 750.0)
         self.assertEqual(r["zillow_listings_1br"], 2)
-        self.assertAlmostEqual(r["rent_score"], round(100 * (936 - 812.5) / (936 - 500), 1), places=1)
+        self.assertAlmostEqual(r["rent_score"], 100.0, places=1)
 
     def test_rank_falls_back_to_fmr_without_zillow(self):
         from tool.cli import build_rank_rows
@@ -845,7 +847,7 @@ class CliTests(unittest.TestCase):
         r = rows[0]
         self.assertEqual(r["rent_source"], "fmr")
         self.assertIsNone(r["zillow_rent_1br"])
-        self.assertAlmostEqual(r["rent_score"], 0.0, places=1)
+        self.assertAlmostEqual(r["rent_score"], 66.3, places=1)
 
     def test_show_prints_zillow_values(self):
         import io

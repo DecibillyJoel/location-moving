@@ -22,7 +22,7 @@ LATENCY_WORST_MS = 80.0
 TESTS_TARGET = 1000
 WALK_M_PER_MIN = 80.0
 CRIME_RATE_CEILING = 250
-RENT_FLOOR = 500.0
+RENT_ZERO_SHARE = 0.50
 
 
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -41,11 +41,13 @@ def crime_score(rate_per_100k: float) -> float:
     return clamp(100 * (1 - rate_per_100k / CRIME_RATE_CEILING))
 
 
-def rent_score(rent: float, rent_cap: float) -> float:
-    """Return 100 at or below $500 rent and 0 at or above the rent cap."""
-    if rent_cap <= RENT_FLOOR:
-        return 100.0 if rent <= RENT_FLOOR else 0.0
-    return clamp(100 * (rent_cap - rent) / (rent_cap - RENT_FLOOR))
+def rent_score(rent: float, rent_cap: float, zero_rent: float | None = None) -> float:
+    """Return 100 at or below the rent cap and 0 at or above 50% of monthly wage."""
+    if zero_rent is None:
+        zero_rent = rent_cap * RENT_ZERO_SHARE / 0.30
+    if zero_rent <= rent_cap:
+        return 100.0 if rent <= rent_cap else 0.0
+    return clamp(100 * (zero_rent - rent) / (zero_rent - rent_cap))
 
 
 def coast_score(distance_km: float) -> float:

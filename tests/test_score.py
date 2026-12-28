@@ -18,8 +18,9 @@ class ScoreTests(unittest.TestCase):
     def test_rent_score(self):
         self.assertAlmostEqual(score.rent_score(0, 936), 100.0)
         self.assertAlmostEqual(score.rent_score(500, 936), 100.0)
-        self.assertAlmostEqual(score.rent_score(718, 936), 50.0)
-        self.assertAlmostEqual(score.rent_score(936, 936), 0.0)
+        self.assertAlmostEqual(score.rent_score(936, 936), 100.0)
+        self.assertAlmostEqual(score.rent_score(1248, 936), 50.0)
+        self.assertAlmostEqual(score.rent_score(1560, 936), 0.0)
         self.assertAlmostEqual(score.rent_score(1872, 936), 0.0)
 
     def test_coast_score(self):
