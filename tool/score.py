@@ -5,12 +5,12 @@ import math
 
 DEFAULT_WEIGHTS = {
     "well_roundedness": 0.5,
-    "rent": 0.13,
-    "crime": 0.075,
+    "rent": 0.065,
+    "crime": 0.1075,
     "internet": 0.075,
-    "amenities": 0.065,
-    "commutability": 0.065,
-    "cost_of_living": 0.065,
+    "amenities": 0.0325,
+    "commutability": 0.0975,
+    "cost_of_living": 0.0975,
     "walkability": 0.025,
     "coast": 0.0,
 }

@@ -40,7 +40,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
 - Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.15.
-- Weights: well-roundedness 0.50, rent 0.13, internet 0.075, crime 0.075, cost of living 0.065, amenities 0.065, commutability 0.065, walkability 0.025, coast 0.00.
+- Weights: well-roundedness 0.50, crime 0.1075, commutability 0.0975, cost of living 0.0975, internet 0.075, rent 0.065, amenities 0.0325, walkability 0.025, coast 0.00.
 - Well-roundedness is the lowest score among the present metrics with a weight above zero. It does not include coast.
 
 ## Approaches
@@ -102,7 +102,7 @@ Each metric gives a score from 0 to 100. Higher is better.
   - Test volume: `clamp(100 * log10(1 + tests) / log10(1001))`. 1000 tests gives 100.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
 - Well-roundedness: the lowest score among the present metrics with a weight above zero. Coast does not count because its weight is zero. A missing metric drops out. Every metric missing gives no value.
-- Total: weighted sum. Defaults are well-roundedness 0.50, rent 0.13, internet 0.075, violent crime 0.075, cost of living 0.065, amenities 0.065, commutability 0.065, walkability 0.025, coast 0.00.
+- Total: weighted sum. Defaults are well-roundedness 0.50, violent crime 0.1075, commutability 0.0975, cost of living 0.0975, internet 0.075, rent 0.065, amenities 0.0325, walkability 0.025, coast 0.00.
 - The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
 - A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.

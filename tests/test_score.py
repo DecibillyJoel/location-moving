@@ -44,7 +44,7 @@ class ScoreTests(unittest.TestCase):
                     "well_roundedness": 20,
                 }
             ),
-            19.0,
+            15.75,
         )
 
     def test_rent_cap_for(self):
@@ -52,7 +52,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_renormalizes_missing_metric(self):
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, 9.0 / 0.155)
+        self.assertAlmostEqual(got, 5.75 / 0.09)
 
     def test_default_weights(self):
         self.assertEqual(
@@ -60,11 +60,11 @@ class ScoreTests(unittest.TestCase):
             {
                 "well_roundedness": 0.5,
                 "walkability": 0.025,
-                "amenities": 0.065,
-                "commutability": 0.065,
-                "cost_of_living": 0.065,
-                "crime": 0.075,
-                "rent": 0.13,
+                "amenities": 0.0325,
+                "commutability": 0.0975,
+                "cost_of_living": 0.0975,
+                "crime": 0.1075,
+                "rent": 0.065,
                 "internet": 0.075,
                 "coast": 0.0,
             },

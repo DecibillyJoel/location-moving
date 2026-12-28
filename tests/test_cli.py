@@ -64,12 +64,12 @@ class CliTests(unittest.TestCase):
         expected = (
             0.5 * r["well_roundedness_score"]
             + 0.025 * r["walkability_score"]
-            + 0.065 * r["amenities_score"]
-            + 0.065 * r["commutability_score"]
-            + 0.065 * r["cost_of_living_score"]
+            + 0.0325 * r["amenities_score"]
+            + 0.0975 * r["commutability_score"]
+            + 0.0975 * r["cost_of_living_score"]
             + 0.075 * r["internet_score"]
-            + 0.075 * r["crime_score"]
-            + 0.13 * r["rent_score"]
+            + 0.1075 * r["crime_score"]
+            + 0.065 * r["rent_score"]
         )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
