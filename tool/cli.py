@@ -8,13 +8,15 @@ from datetime import date
 from pathlib import Path
 
 from tool import coast, keys, report, score, store
-from tool.sources import bea, cbsa, census, county, crime, hud, osm, walkability
+from tool.sources import bea, cbsa, census, county, crime, fcc, hud, ookla, osm, walkability
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
 DEFAULT_GAZETTEER = ROOT / "data" / "gazetteer.csv"
 DEFAULT_OSM_DIR = ROOT / "data" / "osm"
 DEFAULT_CBSA = ROOT / "data" / "list1_2023.xlsx"
+DEFAULT_OOKLA_DIR = ROOT / "data" / "ookla"
+DEFAULT_OOKLA_DATE = "2026-07-01"
 
 STATE_NAMES = {
     "CT": "Connecticut",
@@ -71,11 +73,18 @@ def build_rank_rows(
             if has_access
             else None
         )
+        internet = score.internet_score(
+            record.get("wired_share"),
+            record.get("fast_share"),
+            record.get("latency_ms"),
+            record.get("tests"),
+        )
         sub = {
             "walkability": score.walkability_score(walk) if walk is not None else None,
             "amenities": amenities,
             "commutability": commutability,
             "cost_of_living": cost_score,
+            "internet": internet,
             "crime": score.crime_score(rate) if rate is not None else None,
             "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
             "coast": score.coast_score(km) if km is not None else None,
@@ -97,6 +106,12 @@ def build_rank_rows(
                 "coast_km": round(km, 1) if km is not None else None,
                 "cost_index": cost_index,
                 "cost_level": record.get("cost_level"),
+                "wired_share": record.get("wired_share"),
+                "fast_share": record.get("fast_share"),
+                "latency_ms": record.get("latency_ms"),
+                "download_kbps": record.get("download_kbps"),
+                "upload_kbps": record.get("upload_kbps"),
+                "tests": record.get("tests"),
                 "coffee": record.get("coffee"),
                 "food_drink": record.get("food_drink"),
                 "shops": record.get("shops"),
@@ -112,6 +127,7 @@ def build_rank_rows(
                 "amenities_score": round(amenities, 1) if amenities is not None else None,
                 "commutability_score": round(commutability, 1) if commutability is not None else None,
                 "cost_of_living_score": round(cost_score, 1) if cost_score is not None else None,
+                "internet_score": round(internet, 1) if internet is not None else None,
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
@@ -266,6 +282,82 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
         print(f"rpp_parts: {len(rows)} rows")
 
 
+def _clear_internet_columns(conn, state, columns):
+    assignments = ", ".join(f"{column} = NULL" for column in columns)
+    conn.execute(
+        f"UPDATE internet SET {assignments} "
+        "WHERE geoid IN (SELECT geoid FROM places WHERE state = ?)",
+        (state,),
+    )
+    conn.commit()
+
+
+def cmd_internet(args) -> int:
+    conn = store.connect(Path(args.db))
+    today = date.today().isoformat()
+    states = _states(args.states)
+    username = hash_value = None
+    try:
+        username = keys.require_key("FCC_API_USERNAME")
+        hash_value = keys.require_key("FCC_API_HASH")
+    except keys.MissingKeyError as exc:
+        print(f"warning: FCC skipped: {exc}")
+        username = hash_value = None
+    if username and hash_value:
+        as_of = None
+        try:
+            as_of = fcc.latest_as_of_date(username, hash_value)
+            files = fcc.list_state_files(as_of, username, hash_value)
+        except Exception as exc:
+            print(f"warning: FCC skipped: {exc}")
+            as_of = None
+        if as_of is not None:
+            for state in states:
+                file_id = files.get(census.STATE_FIPS[state])
+                if file_id is None:
+                    print(f"warning: FCC skipped for {state}: no place summary file")
+                    continue
+                try:
+                    rows = fcc.fetch_state_places(file_id, username, hash_value)
+                except Exception as exc:
+                    print(f"warning: FCC skipped for {state}: {exc}")
+                    continue
+                _clear_internet_columns(conn, state, ("wired_share", "fast_share", "fcc_as_of"))
+                store.upsert(
+                    conn, "internet", [{**row, "fcc_as_of": as_of} for row in rows], ("geoid",)
+                )
+                store.log_fetch(conn, "fcc", state, today)
+                print(f"fcc {state}: {len(rows)} places")
+    path = None
+    try:
+        path = ookla.ensure_tiles(args.ookla_date, Path(args.ookla_dir))
+    except Exception as exc:
+        print(f"warning: Ookla skipped: {exc}")
+        path = None
+    if path is not None:
+        for state in states:
+            places = [dict(r) for r in store.places(conn, [state])]
+            try:
+                rows = ookla.compute_state_rows(path, places)
+            except Exception as exc:
+                print(f"warning: Ookla skipped for {state}: {exc}")
+                continue
+            _clear_internet_columns(
+                conn,
+                state,
+                ("latency_ms", "download_kbps", "upload_kbps", "tests", "ookla_quarter"),
+            )
+            store.upsert(
+                conn,
+                "internet",
+                [{**row, "ookla_quarter": args.ookla_date} for row in rows],
+                ("geoid",),
+            )
+            store.log_fetch(conn, "ookla", state, today)
+            print(f"ookla {state}: {len(rows)} places")
+    return 0
+
+
 def cmd_access(args) -> int:
     conn = store.connect(Path(args.db))
     osm_dir = Path(args.osm_dir)
@@ -329,6 +421,11 @@ def cmd_show(args) -> int:
             f"(county {_raw(county_fips)}, year {_raw(row['fmr_year'])})"
         )
         print(f"  BEA price level: {_raw(row['cost_index'])} ({_raw(row['cost_level'])})")
+        print(
+            f"  internet: wired={_raw(row['wired_share'])} fast={_raw(row['fast_share'])} "
+            f"latency={_raw(row['latency_ms'])} ms tests={_raw(row['tests'])} "
+            f"down={_raw(row['download_kbps'])} kbps up={_raw(row['upload_kbps'])} kbps"
+        )
         print(f"  median household income: {row['median_income']}")
         print(f"  walkability index: {row['nat_walk_ind']}  (block group {row['block_group']})")
         print(
@@ -369,6 +466,13 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--min-pop", type=int, default=2000)
     p_fetch.add_argument("--cbsa", default=str(DEFAULT_CBSA))
     p_fetch.set_defaults(func=cmd_fetch)
+
+    p_internet = sub.add_parser("internet", help="fetch FCC and Ookla internet data")
+    p_internet.add_argument("--states", required=True)
+    p_internet.add_argument("--db", default=str(DEFAULT_DB))
+    p_internet.add_argument("--ookla-dir", default=str(DEFAULT_OOKLA_DIR))
+    p_internet.add_argument("--ookla-date", default=DEFAULT_OOKLA_DATE)
+    p_internet.set_defaults(func=cmd_internet)
 
     p_access = sub.add_parser(
         "access", help="download OSM extracts and compute amenities and commutability"

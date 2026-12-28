@@ -37,10 +37,11 @@ class ScoreTests(unittest.TestCase):
                     "cost_of_living": 0,
                     "crime": 0,
                     "rent": 50,
+                    "internet": 0,
                     "coast": 100,
                 }
             ),
-            24.5,
+            20.5,
         )
 
     def test_rent_cap_for(self):
@@ -48,21 +49,38 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_renormalizes_missing_metric(self):
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, (12 + 12.5) / 0.37)
+        self.assertAlmostEqual(got, (10 + 10.5) / 0.31)
 
     def test_default_weights(self):
         self.assertEqual(
             score.DEFAULT_WEIGHTS,
             {
-                "walkability": 0.12,
-                "amenities": 0.15,
-                "commutability": 0.15,
-                "cost_of_living": 0.15,
-                "crime": 0.18,
-                "rent": 0.25,
+                "walkability": 0.10,
+                "amenities": 0.13,
+                "commutability": 0.13,
+                "cost_of_living": 0.13,
+                "crime": 0.15,
+                "rent": 0.21,
+                "internet": 0.15,
                 "coast": 0.0,
             },
         )
+
+    def test_internet_score_all_parts_max(self):
+        self.assertAlmostEqual(score.internet_score(1.0, 1.0, 20.0, 1000), 100.0)
+
+    def test_internet_score_renormalizes_missing_parts(self):
+        self.assertAlmostEqual(score.internet_score(0.8, 0.6, None, None), 70.0)
+
+    def test_internet_score_none_when_all_missing(self):
+        self.assertIsNone(score.internet_score(None, None, None, None))
+
+    def test_internet_score_latency_and_tests(self):
+        self.assertAlmostEqual(score.internet_score(0.5, 0.0, 50.0, 0), 27.5)
+
+    def test_internet_score_clamps(self):
+        self.assertAlmostEqual(score.internet_score(1.5, 1.0, 5.0, 5000), 100.0)
+        self.assertAlmostEqual(score.internet_score(0.0, 0.0, 100.0, 0), 0.0)
 
     def test_amenity_score_reaches_100_at_targets(self):
         counts = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}

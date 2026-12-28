@@ -12,6 +12,8 @@ SIGNUP = {
     "FBI_API_KEY": "https://api.data.gov/signup/",
     "HUDUSER_API_KEY": "https://www.huduser.gov/hudapi/public/register?comingfrom=1",
     "WALKSCORE_API_KEY": "https://www.walkscore.com/professional/api-sign-up.php",
+    "FCC_API_USERNAME": "https://broadbandmap.fcc.gov/login",
+    "FCC_API_HASH": "https://broadbandmap.fcc.gov/login",
 }
 
 
