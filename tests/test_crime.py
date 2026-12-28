@@ -302,6 +302,26 @@ class FetchManyTests(unittest.TestCase):
             )
         self.assertEqual(got, {})
 
+    def test_fetch_offenses_many_rejects_unknown_kind(self):
+        calls = []
+
+        def http(*a, **k):
+            calls.append(1)
+            return StatusResponse(200, {})
+
+        with self.assertRaises(ValueError) as ctx:
+            crime.fetch_offenses_many(
+                {"ORI1": "Agency PD"},
+                2024,
+                "KEY",
+                kind="bogus",
+                http=http,
+                workers=1,
+                rounds=2,
+            )
+        self.assertEqual(str(ctx.exception), "unknown offense kind: bogus")
+        self.assertEqual(calls, [])
+
 
 class UnreportedCrimeTests(unittest.TestCase):
     def test_all_null_months_give_no_rate(self):

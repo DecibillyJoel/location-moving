@@ -144,14 +144,14 @@ def fetch_offenses(
     numeric = [
         v for v in monthly.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
     ]
-    violent = int(sum(numeric)) if numeric else None
+    total = int(sum(numeric)) if numeric else None
     months_reported = len(numeric)
 
     populations = (data.get("populations") or {}).get("population") or {}
     agency_population = populations.get(agency_name) or {}
     values = [v for v in agency_population.values() if isinstance(v, (int, float))]
     population = int(max(values)) if values else 0
-    rate = violent / population * 100000 if population and violent is not None else None
+    rate = total / population * 100000 if population and total is not None else None
     participated_map = (data.get("populations") or {}).get("participated_population") or {}
     participated_months = participated_map.get(agency_name) or {}
     participated_values = [
@@ -161,7 +161,7 @@ def fetch_offenses(
     ]
     participated_population = int(max(participated_values)) if participated_values else None
     return {
-        "violent_crimes": violent,
+        "violent_crimes": total,
         "agency_population": population,
         "violent_rate": rate,
         "months_reported": months_reported,
@@ -195,6 +195,8 @@ def fetch_offenses_many(
     rounds: int = 8,
 ) -> dict[str, dict]:
     """Fetch rates for many ORIs in parallel rounds. Failed ORIs are omitted."""
+    if kind not in OFFENSE_CODES:
+        raise ValueError(f"unknown offense kind: {kind}")
     pending = sorted(agency_names)
     results: dict[str, dict] = {}
     for round_index in range(rounds):
