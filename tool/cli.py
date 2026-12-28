@@ -2,13 +2,27 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
 from tool import coast, keys, report, score, store
-from tool.sources import bea, cbsa, census, county, crime, fcc, hud, ookla, osm, walkability, zillow
+from tool.sources import (
+    bea,
+    cbsa,
+    census,
+    county,
+    crime,
+    crime_web,
+    fcc,
+    hud,
+    ookla,
+    osm,
+    walkability,
+    zillow,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
@@ -518,6 +532,87 @@ def cmd_rent(args) -> int:
     return 0
 
 
+def cmd_verify_crime(args) -> int:
+    conn = store.connect(Path(args.db))
+    states = _states(args.states)
+    today = date.today()
+    today_text = today.isoformat()
+    candidates = _rent_candidates(
+        conn, states, args.wage, args.hours, args.rent_share, args.min_pop, args.top
+    )
+    selected = []
+    skipped = 0
+    for place in candidates:
+        fetched = place.get("crime_web_fetched_at")
+        if not args.refresh and fetched:
+            try:
+                age = (today - date.fromisoformat(fetched)).days
+            except ValueError:
+                age = None
+            if age is not None and age < args.max_age:
+                skipped += 1
+                continue
+        selected.append(place)
+    total = len(selected)
+    plan = f"plan: {total} places, skipped {skipped}, timeout {args.timeout}s, workers 4"
+    if args.dry_run:
+        for place in selected:
+            summary = crime_web.prompt_summary(
+                place["name"], place["state"], args.year, place.get("violent_rate")
+            )
+            print(f"{place['geoid']} {place['name']} -> {summary}")
+        print(plan)
+        return 0
+    print(plan)
+    if not selected:
+        print(
+            f"crime web: fetched 0, failed 0, skipped {skipped}, ok 0, no_data 0"
+        )
+        return 0
+    if shutil.which(args.pi) is None:
+        raise RuntimeError(f"pi binary not found: {args.pi}")
+
+    def fetch(place):
+        try:
+            result = crime_web.lookup_place(
+                place["name"],
+                place["state"],
+                args.year,
+                place.get("violent_rate"),
+                pi_path=args.pi,
+                timeout=args.timeout,
+            )
+            return place, result, None
+        except Exception as exc:
+            return place, None, exc
+
+    rows = []
+    fetched = failed = ok = no_data = 0
+    written_states = set()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for place, result, exc in pool.map(fetch, selected):
+            if exc is not None:
+                print(f"warning: crime web skipped for {place['name']}: {exc}")
+                failed += 1
+                continue
+            rows.append(crime_web.row_for(place["geoid"], args.year, result, today_text))
+            fetched += 1
+            if result.get("status") == "ok":
+                ok += 1
+            elif result.get("status") == "no_data":
+                no_data += 1
+            written_states.add(place["state"])
+    store.upsert(conn, "crime_web", rows, ("geoid",))
+    for state in states:
+        if state in written_states:
+            store.log_fetch(conn, "crime_web", state, today_text)
+    print(
+        f"crime web: fetched {fetched}, failed {failed}, skipped {skipped}, "
+        f"ok {ok}, no_data {no_data}"
+    )
+    return 0
+
+
 def cmd_rank(args) -> int:
     conn = store.connect(Path(args.db))
     states = _states(args.states)
@@ -649,6 +744,24 @@ def main(argv: list[str] | None = None) -> int:
     p_rent.add_argument("--dry-run", action="store_true")
     p_rent.add_argument("--db", default=str(DEFAULT_DB))
     p_rent.set_defaults(func=cmd_rent)
+
+    p_verify = sub.add_parser(
+        "verify-crime", help="verify violent crime rates for top places with pi web search"
+    )
+    p_verify.add_argument("--states", required=True)
+    p_verify.add_argument("--top", type=int, default=100)
+    p_verify.add_argument("--wage", type=float, default=20.0)
+    p_verify.add_argument("--hours", type=float, default=40.0)
+    p_verify.add_argument("--rent-share", type=float, default=0.30)
+    p_verify.add_argument("--min-pop", type=int, default=5000)
+    p_verify.add_argument("--year", type=int, default=2024)
+    p_verify.add_argument("--max-age", type=int, default=30)
+    p_verify.add_argument("--timeout", type=int, default=180)
+    p_verify.add_argument("--pi", default="pi")
+    p_verify.add_argument("--refresh", action="store_true")
+    p_verify.add_argument("--dry-run", action="store_true")
+    p_verify.add_argument("--db", default=str(DEFAULT_DB))
+    p_verify.set_defaults(func=cmd_verify_crime)
 
     p_show = sub.add_parser("show", help="show one place with sources")
     p_show.add_argument("name")

@@ -893,3 +893,269 @@ class CliTests(unittest.TestCase):
                 out.getvalue(),
             )
             self.assertIn("Zillow URL: https://z/750", out.getvalue())
+
+    def _seed_two_places(self, conn, store):
+        self._seed_place(
+            conn, store, geoid="1", name="Dormont borough, Pennsylvania", population=8000
+        )
+        self._seed_place(
+            conn, store, geoid="2", name="Swissvale borough, Pennsylvania", population=7000
+        )
+
+    def test_verify_crime_dry_run_prints_plan_without_pi(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=AssertionError("no call")
+            ), mock.patch.object(
+                cli.shutil, "which", side_effect=AssertionError("no which")
+            ), redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--dry-run",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("4219576 Dormont borough, Pennsylvania -> ", out.getvalue())
+            self.assertIn(
+                "plan: 1 places, skipped 0, timeout 180s, workers 4", out.getvalue()
+            )
+
+    def test_verify_crime_writes_rows_and_logs(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from datetime import date
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        ok_result = {
+            "violent_crimes": 984, "population": 241780, "rate_per_100k": 407.0,
+            "scope": "city", "source_name": "SPD",
+            "source_url": "https://savannahpd.org/x.pdf", "notes": "", "status": "ok",
+        }
+        none_result = {
+            "violent_crimes": None, "population": None, "rate_per_100k": None,
+            "scope": None, "source_name": None, "source_url": None, "notes": "",
+            "status": "no_data",
+        }
+
+        def fake_lookup(name, state, year, fbi_rate, **kwargs):
+            if name.startswith("Dormont"):
+                return dict(ok_result)
+            return dict(none_result)
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_two_places(conn, store)
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.shutil, "which", return_value="/usr/bin/pi"
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=fake_lookup
+            ), redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--year", "2024",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "plan: 2 places, skipped 0, timeout 180s, workers 4", out.getvalue()
+            )
+            self.assertIn(
+                "crime web: fetched 2, failed 0, skipped 0, ok 1, no_data 1",
+                out.getvalue(),
+            )
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '1'").fetchone())
+            self.assertEqual(row["rate_per_100k"], 407.0)
+            self.assertEqual(row["status"], "ok")
+            self.assertEqual(row["year"], "2024")
+            self.assertEqual(row["fetched_at"], date.today().isoformat())
+            self.assertEqual(
+                conn.execute("SELECT status FROM crime_web WHERE geoid = '2'").fetchone()[0],
+                "no_data",
+            )
+            self.assertEqual(
+                store.last_fetch(conn, "crime_web", "PA"), date.today().isoformat()
+            )
+
+    def test_verify_crime_skips_recent_and_refresh_refetches(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from datetime import date, timedelta
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            store.upsert(
+                conn,
+                "crime_web",
+                [
+                    {
+                        "geoid": "4219576", "year": "2024", "violent_crimes": None,
+                        "population": None, "rate_per_100k": 100.0, "scope": "city",
+                        "source_name": "x", "source_url": "https://x", "notes": "",
+                        "status": "ok", "fetched_at": date.today().isoformat(),
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=AssertionError("should skip")
+            ), redirect_stdout(out):
+                code = cli.main(
+                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "crime web: fetched 0, failed 0, skipped 1, ok 0, no_data 0",
+                out.getvalue(),
+            )
+
+            conn = store.connect(db)
+            old = (date.today() - timedelta(days=60)).isoformat()
+            conn.execute("UPDATE crime_web SET fetched_at = ? WHERE geoid = '4219576'", (old,))
+            conn.commit()
+            conn.close()
+            result = {
+                "violent_crimes": 900, "population": 100000, "rate_per_100k": 900.0,
+                "scope": "city", "source_name": "y", "source_url": "https://y",
+                "notes": "", "status": "ok",
+            }
+            with mock.patch.object(
+                cli.shutil, "which", return_value="/usr/bin/pi"
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", return_value=result
+            ), redirect_stdout(io.StringIO()):
+                code = cli.main(
+                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                )
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            self.assertEqual(
+                conn.execute(
+                    "SELECT rate_per_100k FROM crime_web WHERE geoid = '4219576'"
+                ).fetchone()[0],
+                900.0,
+            )
+            conn.close()
+
+            conn = store.connect(db)
+            conn.execute(
+                "UPDATE crime_web SET fetched_at = ? WHERE geoid = '4219576'",
+                (date.today().isoformat(),),
+            )
+            conn.commit()
+            conn.close()
+            with mock.patch.object(
+                cli.shutil, "which", return_value="/usr/bin/pi"
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", return_value={**result, "rate_per_100k": 950.0}
+            ), redirect_stdout(io.StringIO()):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--refresh",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            self.assertEqual(
+                conn.execute(
+                    "SELECT rate_per_100k FROM crime_web WHERE geoid = '4219576'"
+                ).fetchone()[0],
+                950.0,
+            )
+
+    def test_verify_crime_warns_on_failure_and_continues(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        def fake_lookup(name, state, year, fbi_rate, **kwargs):
+            if name.startswith("Dormont"):
+                raise RuntimeError("pi timed out after 180s")
+            return {
+                "violent_crimes": None, "population": None, "rate_per_100k": 300.0,
+                "scope": "city", "source_name": "x", "source_url": "https://x",
+                "notes": "", "status": "ok",
+            }
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_two_places(conn, store)
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.shutil, "which", return_value="/usr/bin/pi"
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=fake_lookup
+            ), redirect_stdout(out):
+                code = cli.main(
+                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "warning: crime web skipped for Dormont borough, Pennsylvania: "
+                "pi timed out after 180s",
+                out.getvalue(),
+            )
+            self.assertIn(
+                "crime web: fetched 1, failed 1, skipped 0, ok 1, no_data 0",
+                out.getvalue(),
+            )
+
+    def test_verify_crime_missing_pi_exits_one(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            with mock.patch.object(
+                cli.shutil, "which", return_value=None
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=AssertionError("no call")
+            ):
+                code = cli.main(
+                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                )
+            self.assertEqual(code, 1)
