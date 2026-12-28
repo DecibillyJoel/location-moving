@@ -787,3 +787,76 @@ class CliTests(unittest.TestCase):
             ), mock.patch.object(cli.zillow, "fetch_place_rentals", side_effect=AssertionError("no call")):
                 code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
             self.assertEqual(code, 1)
+
+    def test_rank_prefers_zillow_rent_over_fmr(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(
+            PITTSBURGH,
+            zillow_rent_1br=812.5,
+            zillow_low_1br=750.0,
+            zillow_high_1br=875.0,
+            zillow_listings_1br=2,
+            zillow_fetched_at="2026-12-28",
+        )
+        rows = build_rank_rows([place], wage=18, hours=40, rent_share=0.30)
+        r = rows[0]
+        self.assertEqual(r["rent_source"], "zillow")
+        self.assertEqual(r["zillow_rent_1br"], 812.5)
+        self.assertEqual(r["zillow_low_1br"], 750.0)
+        self.assertEqual(r["zillow_listings_1br"], 2)
+        self.assertAlmostEqual(r["rent_score"], round(100 * (1 - 812.5 / 936), 1), places=1)
+
+    def test_rank_falls_back_to_fmr_without_zillow(self):
+        from tool.cli import build_rank_rows
+
+        rows = build_rank_rows([PITTSBURGH], wage=18, hours=40, rent_share=0.30)
+        r = rows[0]
+        self.assertEqual(r["rent_source"], "fmr")
+        self.assertIsNone(r["zillow_rent_1br"])
+        self.assertAlmostEqual(r["rent_score"], 0.0, places=1)
+
+    def test_show_prints_zillow_values(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "4219576", "state": "PA", "name": "Dormont borough, Pennsylvania",
+                        "lat": 40.39, "lon": -80.03, "population": 8000, "median_rent": 1106.0,
+                        "median_income": 60000.0, "acs_year": "2024",
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "zillow_rent",
+                [
+                    {
+                        "geoid": "4219576", "rent_1br": 812.5, "low_1br": 750.0, "high_1br": 875.0,
+                        "listings_1br": 2, "url": "https://z/750", "fetched_at": "2026-12-28",
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["show", "Dormont", "--db", str(db)])
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "Zillow 1BR: rent=812.5 low=750.0 high=875.0 listings=2 fetched=2026-12-28",
+                out.getvalue(),
+            )
+            self.assertIn("Zillow URL: https://z/750", out.getvalue())

@@ -23,7 +23,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 ## Constraints
 
 - Python 3.11 or later. The standard library, `requests`, `pyosmium`, and `pyarrow`.
-- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, and `FCC_API_HASH`.
+- Keys live in `.env` as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, `FCC_API_HASH`, and `APIFY_API_KEY`.
 - The tool reads keys from the environment. It never prints them.
 - A test must not call a live API. Tests pass a fake HTTP function.
 - The tool caches each source in SQLite with a fetch date.
@@ -37,7 +37,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Move date: open.
 - Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability.
 - Rent and cost of living are separate metrics.
-- Rent uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
+- Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
 - Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.15.
 - Weights: rent 0.21, internet 0.15, cost of living 0.13, amenities 0.13, commutability 0.13, walkability 0.10, crime 0.15, coast 0.00.
@@ -65,6 +65,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 9. OpenStreetMap state extract from Geofabrik. Keyless file: `https://download.geofabrik.de/north-america/us/{slug}-latest.osm.pbf`. The tool downloads the file to `data/osm/` and parses it with pyosmium. It gives points of interest, walkable roads, and transit stops. The walk rules are 4.8 km/h, 1600 m reach, and a 150 m snap from the place centroid to a road node.
 10. FCC Broadband Data Collection fixed broadband summary by place. Needs `FCC_API_USERNAME` and `FCC_API_HASH` in the request headers. Requests: `https://broadbandmap.fcc.gov/api/public/map/listAsOfDates`, `/downloads/listAvailabilityData/{as_of_date}`, and `/downloads/downloadFile/availability/{file_id}/1`. The tool takes the newest `availability` as-of date (`2026-06-30` at the live check). One ZIP file per state holds the CSV. The tool reads rows where `area_data_type` is `Total`, `geography_type` is `Census Place`, and `technology` is `Cable/Fiber`. When one place has more than one `biz_res` row, it takes `R` first, then `X`, then `B`. `wired_share` is `speed_02_02`. `fast_share` is `speed_100_20`. Both are advertised shares of units, not measured speed.
 11. Ookla Open Data measured fixed broadband tiles. Keyless file: `https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=fixed/year={year}/quarter={quarter}/{date}_performance_fixed_tiles.parquet`. The tool caches the file at `data/ookla/` and reads it with pyarrow. A tile is zoom 16, about 610 m at the equator. The columns are `quadkey`, `avg_d_kbps`, `avg_u_kbps`, `avg_lat_ms`, and `tests`.
+12. Zillow 1-bedroom rentals through the Apify actor `igolaizola/zillow-scraper-ppe`. Needs `APIFY_API_KEY` in the `Authorization: Bearer` header. Request: `POST https://api.apify.com/v2/acts/igolaizola~zillow-scraper-ppe/run-sync-get-dataset-items?timeout=180` with a JSON input. The input sets `operation` rent, `sortBy` `lowPrice`, `minBeds` 1, `minBaths` 1, `space` `entirePlace`, `minPrice` 500, `apartmentCommunity` false, `locations` one `"<Place>, <ST>"` string, `locationType` `city`, `maxItems` 4, and `flattenOutput` true. Each result costs $0.0009 on the Apify FREE tier. The tool keeps items where `_type` is `property`, `bedrooms` is 1, and `price.value` is a number. It drops building cards (`_type` `propertyGroup`) on the client. It sorts the kept prices low to high and takes the 2 lowest. The Zillow rent value is the mean of those prices. `rent_1br`, `low_1br`, `high_1br`, `listings_1br`, `url`, and `fetched_at` are stored in the `zillow_rent` table. The cost estimate is about $0.36 for 100 places.
 
 ## Matching rules
 
@@ -76,6 +77,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - No nearest-city fallback. A nearby city's rate is not this place's rate.
 - Coast distance: the minimum great-circle distance from the place centroid to a fixed list of east-coast and Gulf reference points in `tool/coast.py`.
 - Internet tile match: the tool takes each zoom-16 tile whose center is within 2 km of the place centroid. It weights each tile value by the tile `tests` count. A place with no tile in 2 km has no Ookla value.
+- Zillow search name: take the part of the place name before the comma. Drop a trailing legal suffix (`city`, `town`, `borough`, `township`, `village`, `municipality`, `CDP`). Add the state code. Example: `Dormont borough, Pennsylvania` becomes `Dormont, PA`.
+- Rent value order: Zillow 1-bedroom rent when present, then HUD 1-bedroom county Fair Market Rent. The `rent_source` column records `zillow` or `fmr`.
 
 ## Scoring
 
@@ -85,7 +88,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
 - Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
-- Rent: `100 * (1 - fmr / rent_cap)`, clamped to 0 to 100. The value is the HUD 1-bedroom county FMR. Rent at the cap gives 0.
+- Rent: `100 * (1 - rent / rent_cap)`, clamped to 0 to 100. The value is the Zillow 1-bedroom rent when present, else the HUD 1-bedroom county FMR. Rent at the cap gives 0.
 - Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
 - Cost of living resolution order. The tool takes the first level with a full index:
   1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
@@ -111,6 +114,13 @@ Each metric gives a score from 0 to 100. Higher is better.
 - The EPA index uses 2019 block groups, which follow 2010 Census block group codes. The tool joins on the 2010 block group from the Census Geocoder.
 - Coast distance uses fixed reference points. It is approximate.
 - HUD Fair Market Rent is one value for the whole county. Two places in the same county get the same rent value.
+- Zillow values are asking rents, not total cost. Some listings exclude utilities, parking, deposits, and fees.
+- The Zillow sample is up to 4 results per place. Building cards use some of the slots. A place can have 0, 1, or 2 priced 1-bedroom listings.
+- The 2 cheapest listings show the low end of the market. They do not show the median rent.
+- Only the top `--top` ranked places get Zillow data. The default is 100 places. A place outside the list uses the HUD Fair Market Rent.
+- The Zillow search uses the city name. Two places with the same short name in one state share one search.
+- The Zillow cache has a default max age of 7 days. `rent --refresh` gets the place again.
+- Zillow Terms of Use §5 bans automated collection. The user accepted this risk. The tool calls an Apify-hosted actor, not a scraper on this machine.
 - BEA metro price levels cover metro areas only. A nonmetropolitan place gets the state nonmetropolitan portion, or the state value when the portion is missing.
 - The BEA index leaves out rents and taxes. The tool adds no tax rate.
 - The BEA index is a mean of three components. It does not measure price change over time.

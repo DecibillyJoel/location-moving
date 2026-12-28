@@ -41,9 +41,17 @@ def _states(text: str) -> list[str]:
     return [part.strip().upper() for part in text.split(",") if part.strip()]
 
 
+def _rent_value(record: dict) -> tuple[float | None, str | None]:
+    if record.get("zillow_rent_1br") is not None:
+        return record["zillow_rent_1br"], "zillow"
+    if record.get("fmr_1br") is not None:
+        return record["fmr_1br"], "fmr"
+    return None, None
+
+
 def _sub_scores(record: dict, rent_cap: float) -> dict:
     walk = record.get("nat_walk_ind")
-    rent = record.get("fmr_1br")
+    rent = _rent_value(record)[0]
     rate = record.get("violent_rate")
     lat, lon = record.get("lat"), record.get("lon")
     cost_index = record.get("cost_index")
@@ -111,6 +119,7 @@ def build_rank_rows(
         record = dict(place)
         walk = record.get("nat_walk_ind")
         rate = record.get("violent_rate")
+        rent_source = _rent_value(record)[1]
         lat, lon = record.get("lat"), record.get("lon")
         cost_index = record.get("cost_index")
         cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
@@ -146,6 +155,10 @@ def build_rank_rows(
                 "median_income": record.get("median_income"),
                 "fmr_1br": record.get("fmr_1br"),
                 "fmr_2br": record.get("fmr_2br"),
+                "rent_source": rent_source,
+                "zillow_rent_1br": record.get("zillow_rent_1br"),
+                "zillow_low_1br": record.get("zillow_low_1br"),
+                "zillow_listings_1br": record.get("zillow_listings_1br"),
                 "nat_walk_ind": walk,
                 "violent_rate": rate,
                 "crime_scope": record.get("crime_scope"),
@@ -533,6 +546,12 @@ def cmd_show(args) -> int:
             f"  HUD FMR: 1BR={_raw(row['fmr_1br'])} 2BR={_raw(row['fmr_2br'])} "
             f"(county {_raw(county_fips)}, year {_raw(row['fmr_year'])})"
         )
+        print(
+            f"  Zillow 1BR: rent={_raw(row['zillow_rent_1br'])} low={_raw(row['zillow_low_1br'])} "
+            f"high={_raw(row['zillow_high_1br'])} listings={_raw(row['zillow_listings_1br'])} "
+            f"fetched={_raw(row['zillow_fetched_at'])}"
+        )
+        print(f"  Zillow URL: {_raw(row['zillow_url'])}")
         print(f"  BEA price level: {_raw(row['cost_index'])} ({_raw(row['cost_level'])})")
         print(
             f"  internet: wired={_raw(row['wired_share'])} fast={_raw(row['fast_share'])} "
