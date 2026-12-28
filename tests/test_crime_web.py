@@ -23,6 +23,11 @@ class CrimeWebTests(unittest.TestCase):
             "violent and property crime 2024 for Savannah city, Georgia (GA)"
             " - FBI violent 31.4",
         )
+        self.assertEqual(
+            crime_web.prompt_summary("Savannah city, Georgia", "GA", 2024, None, 1900.0),
+            "violent and property crime 2024 for Savannah city, Georgia (GA)"
+            " - FBI property 1900.0",
+        )
 
     def test_pi_command_has_no_session_tools_and_no_model(self):
         command = crime_web.pi_command(
@@ -215,4 +220,3 @@ class CrimeWebTests(unittest.TestCase):
         self.assertEqual(row["property_population"], 241780)
         self.assertEqual(row["property_source_url"], "https://p")
         self.assertNotIn("violent_rate_per_100k", row)
-
