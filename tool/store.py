@@ -86,6 +86,15 @@ CREATE TABLE IF NOT EXISTS internet (
     fcc_as_of TEXT,
     ookla_quarter TEXT
 );
+CREATE TABLE IF NOT EXISTS zillow_rent (
+    geoid TEXT PRIMARY KEY,
+    rent_1br REAL,
+    low_1br REAL,
+    high_1br REAL,
+    listings_1br INTEGER,
+    url TEXT,
+    fetched_at TEXT
+);
 CREATE TABLE IF NOT EXISTS fetch_log (
     source TEXT,
     scope TEXT,
@@ -104,6 +113,7 @@ DATA_TABLES = {
     "county_cbsa",
     "rpp_parts",
     "internet",
+    "zillow_rent",
 }
 WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
 
@@ -176,12 +186,16 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
         "a.essentials, a.grocery_walk_m, a.pharmacy_walk_m, a.transit_walk_m, "
         "c.violent_rate, c.ori, "
         "c.agency_name, c.crime_scope, c.year AS crime_year, "
-        "i.wired_share, i.fast_share, i.latency_ms, i.download_kbps, i.upload_kbps, i.tests "
+        "i.wired_share, i.fast_share, i.latency_ms, i.download_kbps, i.upload_kbps, i.tests, "
+        "z.rent_1br AS zillow_rent_1br, z.low_1br AS zillow_low_1br, "
+        "z.high_1br AS zillow_high_1br, z.listings_1br AS zillow_listings_1br, "
+        "z.url AS zillow_url, z.fetched_at AS zillow_fetched_at "
         "FROM places p "
         "LEFT JOIN walkability w ON w.geoid = p.geoid "
         "LEFT JOIN amenities a ON a.geoid = p.geoid "
         "LEFT JOIN crime c ON c.geoid = p.geoid "
-        "LEFT JOIN internet i ON i.geoid = p.geoid"
+        "LEFT JOIN internet i ON i.geoid = p.geoid "
+        "LEFT JOIN zillow_rent z ON z.geoid = p.geoid"
     )
     params: list[str] = []
     if states:
