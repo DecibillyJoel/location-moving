@@ -14,6 +14,7 @@ SIGNUP = {
     "WALKSCORE_API_KEY": "https://www.walkscore.com/professional/api-sign-up.php",
     "FCC_API_USERNAME": "https://broadbandmap.fcc.gov/login",
     "FCC_API_HASH": "https://broadbandmap.fcc.gov/login",
+    "APIFY_API_KEY": "https://console.apify.com/settings/integrations",
 }
 
 

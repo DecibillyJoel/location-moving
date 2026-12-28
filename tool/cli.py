@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from tool import coast, keys, report, score, store
-from tool.sources import bea, cbsa, census, county, crime, fcc, hud, ookla, osm, walkability
+from tool.sources import bea, cbsa, census, county, crime, fcc, hud, ookla, osm, walkability, zillow
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "places.sqlite"
@@ -41,6 +41,62 @@ def _states(text: str) -> list[str]:
     return [part.strip().upper() for part in text.split(",") if part.strip()]
 
 
+def _sub_scores(record: dict, rent_cap: float) -> dict:
+    walk = record.get("nat_walk_ind")
+    rent = record.get("fmr_1br")
+    rate = record.get("violent_rate")
+    lat, lon = record.get("lat"), record.get("lon")
+    cost_index = record.get("cost_index")
+    cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
+    km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
+    has_access = record.get("coffee") is not None
+    amenities = score.amenity_score(record) if has_access else None
+    commutability = (
+        score.commutability_score(
+            record.get("grocery_walk_m"),
+            record.get("pharmacy_walk_m"),
+            record.get("transit_walk_m"),
+            record.get("essentials"),
+            record.get("transit_freq"),
+        )
+        if has_access
+        else None
+    )
+    internet = score.internet_score(
+        record.get("wired_share"),
+        record.get("fast_share"),
+        record.get("latency_ms"),
+        record.get("tests"),
+    )
+    return {
+        "walkability": score.walkability_score(walk) if walk is not None else None,
+        "amenities": amenities,
+        "commutability": commutability,
+        "cost_of_living": cost_score,
+        "internet": internet,
+        "crime": score.crime_score(rate) if rate is not None else None,
+        "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
+        "coast": score.coast_score(km) if km is not None else None,
+    }
+
+
+def _rent_candidates(
+    conn, states: list[str], wage: float, hours: float, rent_share: float, min_pop: int, top: int
+) -> list[dict]:
+    rent_cap = score.rent_cap_for(wage, hours, rent_share)
+    ranked = []
+    for place in store.places(conn, states):
+        record = dict(place)
+        if (record.get("population") or 0) < min_pop:
+            continue
+        sub = _sub_scores(record, rent_cap)
+        if all(value is None for value in sub.values()):
+            continue
+        ranked.append((round(score.available_total(sub), 2), record))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    return [record for _, record in ranked[:top]]
+
+
 def build_rank_rows(
     places: list[dict],
     wage: float,
@@ -54,7 +110,6 @@ def build_rank_rows(
     for place in places:
         record = dict(place)
         walk = record.get("nat_walk_ind")
-        rent = record.get("fmr_1br")
         rate = record.get("violent_rate")
         lat, lon = record.get("lat"), record.get("lon")
         cost_index = record.get("cost_index")
@@ -79,16 +134,7 @@ def build_rank_rows(
             record.get("latency_ms"),
             record.get("tests"),
         )
-        sub = {
-            "walkability": score.walkability_score(walk) if walk is not None else None,
-            "amenities": amenities,
-            "commutability": commutability,
-            "cost_of_living": cost_score,
-            "internet": internet,
-            "crime": score.crime_score(rate) if rate is not None else None,
-            "rent": score.rent_score(rent, rent_cap) if rent is not None else None,
-            "coast": score.coast_score(km) if km is not None else None,
-        }
+        sub = _sub_scores(record, rent_cap)
         if all(value is None for value in sub.values()):
             continue
         rows.append(
@@ -380,6 +426,73 @@ def cmd_access(args) -> int:
     return 0
 
 
+def cmd_rent(args) -> int:
+    conn = store.connect(Path(args.db))
+    states = _states(args.states)
+    today = date.today()
+    today_text = today.isoformat()
+    candidates = _rent_candidates(
+        conn, states, args.wage, args.hours, args.rent_share, args.min_pop, args.top
+    )
+    selected = []
+    skipped = 0
+    for place in candidates:
+        fetched = place.get("zillow_fetched_at")
+        if not args.refresh and fetched:
+            try:
+                age = (today - date.fromisoformat(fetched)).days
+            except ValueError:
+                age = None
+            if age is not None and age < args.max_age:
+                skipped += 1
+                continue
+        selected.append(place)
+    total = len(selected)
+    plan = (
+        f"plan: {total} places, skipped {skipped}, max {total * zillow.MAX_ITEMS} results, "
+        f"estimate ${total * zillow.MAX_ITEMS * zillow.COST_PER_RESULT:.4f}"
+    )
+    if args.dry_run:
+        for place in selected:
+            name = zillow.search_name(place["name"], place["state"])
+            print(f"{place['geoid']} {place['name']} -> {name}")
+        print(plan)
+        return 0
+    print(plan)
+    if not selected:
+        print(f"zillow: fetched 0, failed 0, skipped {skipped}, results 0, cost $0.0000")
+        return 0
+    key = keys.require_key("APIFY_API_KEY")
+
+    def fetch(place):
+        try:
+            return place, zillow.fetch_place_rentals(place["name"], place["state"], key), None
+        except Exception as exc:
+            return place, None, exc
+
+    rows = []
+    results = 0
+    ok = failed = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for place, items, exc in pool.map(fetch, selected):
+            if exc is not None:
+                print(f"warning: zillow skipped for {place['name']}: {exc}")
+                failed += 1
+                continue
+            rows.append(zillow.row_for(place["geoid"], items, today_text))
+            results += len(items)
+            ok += 1
+    store.upsert(conn, "zillow_rent", rows, ("geoid",))
+    for state in states:
+        if any(place["state"] == state for place in selected):
+            store.log_fetch(conn, "zillow", state, today_text)
+    print(
+        f"zillow: fetched {ok}, failed {failed}, skipped {skipped}, results {results}, "
+        f"cost ${results * zillow.COST_PER_RESULT:.4f}"
+    )
+    return 0
+
+
 def cmd_rank(args) -> int:
     conn = store.connect(Path(args.db))
     states = _states(args.states)
@@ -492,6 +605,19 @@ def main(argv: list[str] | None = None) -> int:
     p_rank.add_argument("--db", default=str(DEFAULT_DB))
     p_rank.add_argument("--out", default=None)
     p_rank.set_defaults(func=cmd_rank)
+
+    p_rent = sub.add_parser("rent", help="fetch zillow 1-bedroom asking rents for top places")
+    p_rent.add_argument("--states", required=True)
+    p_rent.add_argument("--top", type=int, default=100)
+    p_rent.add_argument("--wage", type=float, default=18.0)
+    p_rent.add_argument("--hours", type=float, default=40.0)
+    p_rent.add_argument("--rent-share", type=float, default=0.30)
+    p_rent.add_argument("--min-pop", type=int, default=5000)
+    p_rent.add_argument("--max-age", type=int, default=7)
+    p_rent.add_argument("--refresh", action="store_true")
+    p_rent.add_argument("--dry-run", action="store_true")
+    p_rent.add_argument("--db", default=str(DEFAULT_DB))
+    p_rent.set_defaults(func=cmd_rent)
 
     p_show = sub.add_parser("show", help="show one place with sources")
     p_show.add_argument("name")

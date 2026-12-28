@@ -601,3 +601,189 @@ class CliTests(unittest.TestCase):
             geoids = [r["geoid"] for r in conn.execute("SELECT geoid FROM amenities")]
             self.assertEqual(geoids, ["1000100"])
             conn.close()
+
+    def _seed_place(self, conn, store, geoid="4219576", name="Dormont borough, Pennsylvania", state="PA", population=8000):
+        store.upsert(
+            conn,
+            "places",
+            [
+                {
+                    "geoid": geoid, "state": state, "name": name, "lat": 40.39, "lon": -80.03,
+                    "population": population, "median_rent": 1106.0, "median_income": 60000.0, "acs_year": "2024",
+                }
+            ],
+            ("geoid",),
+        )
+
+    def test_rent_command_dry_run_lists_targets_without_key(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", side_effect=AssertionError("no key")), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", side_effect=AssertionError("no call")
+            ), redirect_stdout(out):
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0", "--dry-run"])
+            self.assertEqual(code, 0)
+            self.assertIn("4219576 Dormont borough, Pennsylvania -> Dormont, PA", out.getvalue())
+            self.assertIn("plan: 1 places, skipped 0, max 4 results, estimate $0.0036", out.getvalue())
+
+    def test_rent_command_fetches_writes_rows_and_logs(self):
+        import tempfile
+        from datetime import date
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        items = [
+            {"_type": "propertyGroup", "url": "https://z/group"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": 875}, "url": "https://z/875"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": 750}, "url": "https://z/750"},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", return_value=items
+            ) as fetch:
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            fetch.assert_called_once_with("Dormont borough, Pennsylvania", "PA", "APIFYKEY")
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM zillow_rent WHERE geoid = '4219576'").fetchone())
+            self.assertEqual(row["rent_1br"], 812.5)
+            self.assertEqual(row["low_1br"], 750.0)
+            self.assertEqual(row["high_1br"], 875.0)
+            self.assertEqual(row["listings_1br"], 2)
+            self.assertEqual(row["url"], "https://z/750")
+            self.assertEqual(row["fetched_at"], date.today().isoformat())
+            self.assertEqual(store.last_fetch(conn, "zillow", "PA"), date.today().isoformat())
+
+    def test_rent_command_skips_recent_and_refresh_fetches(self):
+        import tempfile
+        from datetime import date, timedelta
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            store.upsert(
+                conn,
+                "zillow_rent",
+                [
+                    {
+                        "geoid": "4219576", "rent_1br": 800.0, "low_1br": 800.0, "high_1br": None,
+                        "listings_1br": 1, "url": "u", "fetched_at": date.today().isoformat(),
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", side_effect=AssertionError("should skip")
+            ):
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+
+            conn = store.connect(db)
+            old = (date.today() - timedelta(days=30)).isoformat()
+            conn.execute("UPDATE zillow_rent SET fetched_at = ? WHERE geoid = '4219576'", (old,))
+            conn.commit()
+            conn.close()
+            items = [{"_type": "property", "bedrooms": 1, "price": {"value": 900}, "url": "u2"}]
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", return_value=items
+            ) as fetch:
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            self.assertEqual(fetch.call_count, 1)
+            conn = store.connect(db)
+            self.assertEqual(conn.execute("SELECT rent_1br FROM zillow_rent").fetchone()[0], 900.0)
+            conn.close()
+
+            conn = store.connect(db)
+            conn.execute(
+                "UPDATE zillow_rent SET fetched_at = ? WHERE geoid = '4219576'", (date.today().isoformat(),)
+            )
+            conn.commit()
+            conn.close()
+            items = [{"_type": "property", "bedrooms": 1, "price": {"value": 950}, "url": "u3"}]
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", return_value=items
+            ) as fetch:
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0", "--refresh"])
+            self.assertEqual(code, 0)
+            self.assertEqual(fetch.call_count, 1)
+            conn = store.connect(db)
+            self.assertEqual(conn.execute("SELECT rent_1br FROM zillow_rent").fetchone()[0], 950.0)
+
+    def test_rent_command_continues_on_actor_failure_and_writes_empty_row(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        items = [{"_type": "propertyGroup", "url": "g"}]
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store, geoid="1", name="Dormont borough, Pennsylvania", population=8000)
+            self._seed_place(conn, store, geoid="2", name="Swissvale borough, Pennsylvania", population=7000)
+            conn.close()
+
+            def fake_fetch(name, state, key):
+                if name.startswith("Dormont"):
+                    raise RuntimeError("Apify request failed: HTTP 500")
+                return items
+
+            out = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", side_effect=fake_fetch
+            ), redirect_stdout(out):
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            self.assertIn("warning: zillow skipped for Dormont borough, Pennsylvania:", out.getvalue())
+            self.assertIn("zillow: fetched 1, failed 1, skipped 0, results 1, cost $0.0009", out.getvalue())
+            conn = store.connect(db)
+            self.assertIsNone(conn.execute("SELECT rent_1br FROM zillow_rent WHERE geoid = '1'").fetchone())
+            row = dict(conn.execute("SELECT * FROM zillow_rent WHERE geoid = '2'").fetchone())
+            self.assertIsNone(row["rent_1br"])
+            self.assertEqual(row["listings_1br"], 0)
+
+    def test_rent_command_missing_key_exits_one(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, keys, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            with mock.patch.object(
+                cli.keys, "require_key", side_effect=keys.MissingKeyError("APIFY_API_KEY is not set")
+            ), mock.patch.object(cli.zillow, "fetch_place_rentals", side_effect=AssertionError("no call")):
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 1)
