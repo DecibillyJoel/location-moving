@@ -193,3 +193,39 @@ class StoreTests(unittest.TestCase):
             row = dict(store.places(conn, ["GA"])[0])
             self.assertEqual(row["cost_level"], "state")
             self.assertAlmostEqual(row["cost_index"], 99.6667, places=3)
+
+    def test_places_attach_internet_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            places = [
+                {"geoid": "1", "state": "PA", "name": "Wired town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+                {"geoid": "2", "state": "PA", "name": "No data town", "lat": 40.0, "lon": -79.0, "population": 8000, "median_rent": 1000.0, "median_income": 60000.0, "acs_year": "2024"},
+            ]
+            store.upsert(conn, "places", places, ("geoid",))
+            store.upsert(
+                conn,
+                "internet",
+                [
+                    {
+                        "geoid": "1",
+                        "wired_share": 0.9,
+                        "fast_share": 0.8,
+                        "latency_ms": 22.0,
+                        "download_kbps": 300000.0,
+                        "upload_kbps": 20000.0,
+                        "tests": 400,
+                        "fcc_as_of": "2026-06-30",
+                        "ookla_quarter": "2026-07-01",
+                    }
+                ],
+                ("geoid",),
+            )
+            rows = {r["geoid"]: dict(r) for r in store.places(conn, None)}
+            self.assertEqual(rows["1"]["wired_share"], 0.9)
+            self.assertEqual(rows["1"]["fast_share"], 0.8)
+            self.assertEqual(rows["1"]["latency_ms"], 22.0)
+            self.assertEqual(rows["1"]["download_kbps"], 300000.0)
+            self.assertEqual(rows["1"]["upload_kbps"], 20000.0)
+            self.assertEqual(rows["1"]["tests"], 400)
+            self.assertIsNone(rows["2"]["wired_share"])
+            self.assertIsNone(rows["2"]["tests"])
