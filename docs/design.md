@@ -54,7 +54,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, and median household income.
 2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
 3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd,D4A,D4C&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group. `D4A` is the distance in meters to the nearest transit stop. `D4C` is the weekday 7 to 9 am transit frequency near the block group. EPA marks missing values with a negative sentinel. The tool stores those as `NULL`.
-4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000.
+4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. Violent crime rate is the 12-month sum divided by population, times 100,000. The tool also reads `months_reported`, the count of numeric monthly values, and `participated_population`, the maximum value in `populations.participated_population[agency_name]`. The `crime` table stores both fields.
 5. BEA Regional Price Parities. Needs `BEA_API_KEY`. Dataset `Regional`, year `2024`.
    - Table `MARPP`, geo FIPS `MSA`, lines 2, 4, 5. Gives the price level for each metro area.
    - Table `PARPP`, geo FIPS `{state_fips}999`, lines 2, 4, 5. Gives the price level for the nonmetropolitan part of each state.
@@ -67,6 +67,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 10. FCC Broadband Data Collection fixed broadband summary by place. Needs `FCC_API_USERNAME` and `FCC_API_HASH` in the request headers. Requests: `https://broadbandmap.fcc.gov/api/public/map/listAsOfDates`, `/downloads/listAvailabilityData/{as_of_date}`, and `/downloads/downloadFile/availability/{file_id}/1`. The tool takes the newest `availability` as-of date (`2026-06-30` at the live check). One ZIP file per state holds the CSV. The tool reads rows where `area_data_type` is `Total`, `geography_type` is `Census Place`, and `technology` is `Cable/Fiber`. When one place has more than one `biz_res` row, it takes `R` first, then `X`, then `B`. `wired_share` is `speed_02_02`. `fast_share` is `speed_100_20`. Both are advertised shares of units, not measured speed.
 11. Ookla Open Data measured fixed broadband tiles. Keyless file: `https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=fixed/year={year}/quarter={quarter}/{date}_performance_fixed_tiles.parquet`. The tool caches the file at `data/ookla/` and reads it with pyarrow. A tile is zoom 16, about 610 m at the equator. The columns are `quadkey`, `avg_d_kbps`, `avg_u_kbps`, `avg_lat_ms`, and `tests`.
 12. Zillow 1-bedroom rentals through the Apify actor `igolaizola/zillow-scraper-ppe`. Needs `APIFY_API_KEY` in the `Authorization: Bearer` header. Request: `POST https://api.apify.com/v2/acts/igolaizola~zillow-scraper-ppe/run-sync-get-dataset-items?timeout=180` with a JSON input. The input sets `operation` rent, `sortBy` `lowPrice`, `minBeds` 1, `minBaths` 1, `space` `entirePlace`, `minPrice` 500, `apartmentCommunity` false, `locations` one `"<Place>, <ST>"` string, `locationType` `city`, `maxItems` 4, and `flattenOutput` true. Each result costs $0.0009 on the Apify FREE tier. The tool keeps items where `_type` is `property`, `bedrooms` is 1, and `price.value` is a number. It drops building cards (`_type` `propertyGroup`) on the client. It sorts the kept prices low to high and takes the 2 lowest. The Zillow rent value is the mean of those prices. `rent_1br`, `low_1br`, `high_1br`, `listings_1br`, `url`, and `fetched_at` are stored in the `zillow_rent` table. The cost estimate is about $0.36 for 100 places.
+13. Web crime rate lookup through the `pi` CLI. The `verify-crime` command runs `pi` with the default model, `--print`, `--no-session`, and only the web tools `web_search`, `fetch_content`, `get_search_content`, and `source_check`. The prompt asks for one official police department or state crime report for the calendar year. The model returns one JSON object with `violent_crimes`, `population`, `rate_per_100k`, `scope`, `source_name`, `source_url`, and `notes`. The tool recomputes the rate from the count and population when both are positive. It rejects a rate below 0 or above 10,000 per 100,000. It keeps the URL only when it starts with `http://` or `https://`. The `crime_web` table stores the result, the source, the scope, the status, and the fetch date.
 
 ## Matching rules
 
@@ -80,6 +81,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Internet tile match: the tool takes each zoom-16 tile whose center is within 2 km of the place centroid. It weights each tile value by the tile `tests` count. A place with no tile in 2 km has no Ookla value.
 - Zillow search name: take the part of the place name before the comma. Drop a trailing legal suffix (`city`, `town`, `borough`, `township`, `village`, `municipality`, `CDP`). Add the state code. Example: `Dormont borough, Pennsylvania` becomes `Dormont, PA`.
 - Rent value order: Zillow 1-bedroom rent when present, then HUD 1-bedroom county Fair Market Rent. The `rent_source` column records `zillow` or `fmr`.
+- Crime rate order: web lookup rate when present, then the FBI CDE rate. The `crime_source` column records `web` or `fbi`. The `crime_web` row must be no older than 30 days unless `verify-crime --refresh` is set.
+- Crime flags: `partial_months` when `months_reported` is below 12. `partial_population` when `participated_population` is below `agency_population`. `disagree` when the web rate and the FBI rate differ by a factor of 2 or more in either direction. The `crime_flag` column joins flags with `+`. It is `ok` when no flag applies and a crime rate exists.
 
 ## Scoring
 
@@ -88,7 +91,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Walkability: `(NatWalkInd - 1) / 19 * 100`.
 - Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
-- Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0.
+- Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0. The rate is `crime_web_rate` when present, else the FBI CDE `violent_rate`. A missing rate gives no crime score. A web rate without an FBI rate keeps the place unmarked for `partial`.
 - Rent: `clamp(100 * (rent_zero - rent) / (rent_zero - rent_cap))`. Rent at or below the 30% rent cap gives 100. Rent at 50% of monthly wage gives 0. The value is the Zillow 1-bedroom rent when present, else the HUD 1-bedroom county FMR.
 - Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
 - Cost of living resolution order. The tool takes the first level with a full index:
@@ -137,6 +140,13 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Ookla tiles are zoom 16 and about 610 m wide. A tile can overlap a place edge and a nearby larger place.
 - Ookla tile values come from speed tests on any fixed connection. A few tests can skew a small place.
 - Ookla licenses the open data as CC BY-NC-SA 4.0.
+- The web crime lookup trusts the model to find the right document. The URL is stored for review. A wrong jurisdiction or year can pass.
+- No automatic check reads the source PDF. The rate is a claim with a citation.
+- A web search can return a county rate or a state police rate for a city. The `scope` field records this.
+- The web lookup covers the top 100 ranked places only. Other places use the FBI CDE rate.
+- The web lookup needs `pi`, the configured model, and the pi-web-access tools. It writes no session file. The model provider and web search provider receive the prompt and the place name.
+- Web pages are untrusted data. The pi subprocess has no file or shell tools.
+- A `crime_web` row with status `no_data` is skipped for the max age, like a row with status `ok`.
 
 ## Open items for the builder
 

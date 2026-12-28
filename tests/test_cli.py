@@ -1159,3 +1159,194 @@ class CliTests(unittest.TestCase):
                     ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
                 )
             self.assertEqual(code, 1)
+
+    def test_rank_prefers_web_crime_rate_and_sets_ok_flag(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(
+            PITTSBURGH,
+            violent_rate=100.0,
+            crime_web_rate=80.0,
+            crime_web_violent=400,
+            crime_web_population=800000,
+            crime_web_scope="city",
+            crime_web_source="SPD",
+            crime_web_url="https://x",
+            crime_web_fetched_at="2026-12-28",
+            crime_months_reported=12,
+            crime_participated_population=300000,
+            crime_agency_population=300000,
+        )
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["crime_source"], "web")
+        self.assertEqual(r["crime_web_rate"], 80.0)
+        self.assertEqual(r["crime_web_url"], "https://x")
+        self.assertEqual(r["crime_months_reported"], 12)
+        self.assertAlmostEqual(r["crime_score"], 68.0, places=1)
+        self.assertEqual(r["crime_flag"], "ok")
+
+    def test_rank_falls_back_to_fbi_crime_and_sets_flags(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(
+            PITTSBURGH,
+            crime_web_rate=None,
+            crime_months_reported=6,
+            crime_participated_population=200000,
+            crime_agency_population=300000,
+        )
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["crime_source"], "fbi")
+        self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
+        self.assertEqual(r["crime_flag"], "partial_months+partial_population")
+
+    def test_rank_flags_web_and_fbi_disagreement(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(PITTSBURGH, violent_rate=100.0, crime_web_rate=250.0)
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["crime_flag"], "disagree")
+        place = dict(PITTSBURGH, violent_rate=100.0, crime_web_rate=0.0)
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["crime_source"], "web")
+        self.assertAlmostEqual(r["crime_score"], 100.0, places=1)
+
+    def test_rank_without_crime_data_has_no_source_or_flag(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(
+            PITTSBURGH,
+            violent_rate=None,
+            crime_web_rate=None,
+            crime_months_reported=None,
+            crime_participated_population=None,
+            crime_agency_population=None,
+        )
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertIsNone(r["crime_source"])
+        self.assertIsNone(r["crime_flag"])
+        self.assertIsNone(r["crime_score"])
+        self.assertTrue(r["partial"])
+
+    def test_show_prints_crime_source_quality_and_web(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "1302840", "state": "GA", "name": "Savannah city, Georgia",
+                        "lat": 32.08, "lon": -81.09, "population": 147000,
+                        "median_rent": 1200.0, "median_income": 50000.0, "acs_year": "2024",
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "1302840", "ori": "GA0250100",
+                        "agency_name": "Savannah Police Department", "agency_type": "City",
+                        "crime_scope": "city", "violent_crimes": 76,
+                        "agency_population": 241780, "violent_rate": 31.4, "year": "2024",
+                        "months_reported": 12, "participated_population": 241780,
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime_web",
+                [
+                    {
+                        "geoid": "1302840", "year": "2024", "violent_crimes": 984,
+                        "population": 241780, "rate_per_100k": 407.0, "scope": "city",
+                        "source_name": "SPD", "source_url": "https://savannahpd.org/x.pdf",
+                        "notes": "", "status": "ok", "fetched_at": "2026-12-28",
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["show", "Savannah", "--db", str(db)])
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            self.assertIn("crime source: web", text)
+            self.assertIn(
+                "crime quality: months=12 participated_population=241780 "
+                "agency_population=241780 flag=disagree",
+                text,
+            )
+            self.assertIn(
+                "crime web: rate=407.0 scope=city source=SPD fetched=2026-12-28", text
+            )
+            self.assertIn("crime web URL: https://savannahpd.org/x.pdf", text)
+
+    def test_refresh_crime_updates_quality_fields_and_logs_fbi(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from datetime import date
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store, geoid="1", name="Dormont borough, Pennsylvania")
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "1", "ori": "PA0260100",
+                        "agency_name": "Dormont Police Department", "agency_type": "Borough",
+                        "crime_scope": "city", "violent_crimes": 1,
+                        "agency_population": 8000, "violent_rate": 12.5, "year": "2023",
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            rates = {
+                "PA0260100": {
+                    "violent_crimes": 12, "agency_population": 8000,
+                    "violent_rate": 150.0, "months_reported": 12,
+                    "participated_population": 8000,
+                }
+            }
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.keys, "require_key", return_value="FBIKEY"
+            ), mock.patch.object(
+                cli.crime, "fetch_violent_many", return_value=rates
+            ) as fetch, redirect_stdout(out):
+                code = cli.main(
+                    ["refresh-crime", "--states", "PA", "--db", str(db), "--year", "2024"]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(fetch.call_args[0][0], {"PA0260100": "Dormont Police Department"})
+            self.assertEqual(fetch.call_args[0][1], 2024)
+            self.assertIn("fbi: updated 1, failed 0", out.getvalue())
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime WHERE geoid = '1'").fetchone())
+            self.assertEqual(row["violent_rate"], 150.0)
+            self.assertEqual(row["months_reported"], 12)
+            self.assertEqual(row["participated_population"], 8000)
+            self.assertEqual(row["year"], "2024")
+            self.assertEqual(store.last_fetch(conn, "fbi", "PA"), date.today().isoformat())

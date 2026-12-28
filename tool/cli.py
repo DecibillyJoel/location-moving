@@ -63,6 +63,38 @@ def _rent_value(record: dict) -> tuple[float | None, str | None]:
     return None, None
 
 
+def _crime_value(record: dict) -> tuple[float | None, str | None]:
+    if record.get("crime_web_rate") is not None:
+        return record["crime_web_rate"], "web"
+    if record.get("violent_rate") is not None:
+        return record["violent_rate"], "fbi"
+    return None, None
+
+
+def _crime_flag(record: dict) -> str | None:
+    flags = []
+    months = record.get("crime_months_reported")
+    if months is not None and months < 12:
+        flags.append("partial_months")
+    participated = record.get("crime_participated_population")
+    agency = record.get("crime_agency_population")
+    if participated is not None and agency is not None and participated < agency:
+        flags.append("partial_population")
+    web_rate = record.get("crime_web_rate")
+    fbi_rate = record.get("violent_rate")
+    if web_rate is not None and fbi_rate is not None:
+        if fbi_rate <= 0:
+            if web_rate > 0:
+                flags.append("disagree")
+        else:
+            ratio = web_rate / fbi_rate
+            if ratio >= 2 or ratio <= 0.5:
+                flags.append("disagree")
+    if flags:
+        return "+".join(flags)
+    return "ok" if _crime_value(record)[0] is not None else None
+
+
 def _sub_scores(
     record: dict,
     rent_cap: float,
@@ -71,7 +103,7 @@ def _sub_scores(
 ) -> dict:
     walk = record.get("nat_walk_ind")
     rent = _rent_value(record)[0]
-    rate = record.get("violent_rate")
+    rate = _crime_value(record)[0]
     lat, lon = record.get("lat"), record.get("lon")
     cost_index = record.get("cost_index")
     cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
@@ -169,6 +201,7 @@ def build_rank_rows(
         sub = _sub_scores(record, rent_cap, weights, zero_rent)
         if all(value is None for value in sub.values()):
             continue
+        _, crime_source = _crime_value(record)
         rows.append(
             {
                 "name": record.get("name"),
@@ -211,6 +244,11 @@ def build_rank_rows(
                 "cost_of_living_score": round(cost_score, 1) if cost_score is not None else None,
                 "internet_score": round(internet, 1) if internet is not None else None,
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
+                "crime_source": crime_source,
+                "crime_months_reported": record.get("crime_months_reported"),
+                "crime_web_rate": record.get("crime_web_rate"),
+                "crime_web_url": record.get("crime_web_url"),
+                "crime_flag": _crime_flag(record),
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
                 "well_roundedness_score": (
@@ -613,6 +651,51 @@ def cmd_verify_crime(args) -> int:
     return 0
 
 
+def cmd_refresh_crime(args) -> int:
+    conn = store.connect(Path(args.db))
+    states = _states(args.states)
+    today = date.today().isoformat()
+    key = keys.require_key("FBI_API_KEY")
+    marks = ", ".join("?" for _ in states)
+    rows = [
+        dict(row)
+        for row in conn.execute(
+            "SELECT c.*, p.state AS place_state FROM crime c "
+            "JOIN places p ON p.geoid = c.geoid "
+            f"WHERE p.state IN ({marks})",
+            states,
+        ).fetchall()
+    ]
+    agency_names = {row["ori"]: row["agency_name"] for row in rows if row["ori"]}
+    rates = crime.fetch_violent_many(agency_names, args.year, key)
+    updated_rows = []
+    failed = 0
+    written_states = set()
+    for row in rows:
+        result = rates.get(row["ori"])
+        if result is None:
+            failed += 1
+            continue
+        updated_rows.append(
+            {
+                "geoid": row["geoid"],
+                "ori": row["ori"],
+                "agency_name": row["agency_name"],
+                "agency_type": row["agency_type"],
+                "crime_scope": row["crime_scope"],
+                "year": str(args.year),
+                **result,
+            }
+        )
+        written_states.add(row["place_state"])
+    store.upsert(conn, "crime", updated_rows, ("geoid",))
+    for state in states:
+        if state in written_states:
+            store.log_fetch(conn, "fbi", state, today)
+    print(f"fbi: updated {len(updated_rows)}, failed {failed}")
+    return 0
+
+
 def cmd_rank(args) -> int:
     conn = store.connect(Path(args.db))
     states = _states(args.states)
@@ -681,6 +764,19 @@ def cmd_show(args) -> int:
             f"  violent crime rate: {row['violent_rate']} per 100,000  "
             f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
         )
+        _, crime_source = _crime_value(row)
+        print(f"  crime source: {_raw(crime_source)}")
+        print(
+            f"  crime quality: months={_raw(row['crime_months_reported'])} "
+            f"participated_population={_raw(row['crime_participated_population'])} "
+            f"agency_population={_raw(row['crime_agency_population'])} "
+            f"flag={_raw(_crime_flag(row))}"
+        )
+        print(
+            f"  crime web: rate={_raw(row['crime_web_rate'])} scope={_raw(row['crime_web_scope'])} "
+            f"source={_raw(row['crime_web_source'])} fetched={_raw(row['crime_web_fetched_at'])}"
+        )
+        print(f"  crime web URL: {_raw(row['crime_web_url'])}")
         if row["lat"] is not None:
             print(f"  coast distance: {coast.coast_distance_km(row['lat'], row['lon']):.0f} km")
         name = STATE_NAMES.get(row["state"])
@@ -762,6 +858,14 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument("--dry-run", action="store_true")
     p_verify.add_argument("--db", default=str(DEFAULT_DB))
     p_verify.set_defaults(func=cmd_verify_crime)
+
+    p_refresh = sub.add_parser(
+        "refresh-crime", help="refetch fbi crime summaries and quality fields for cached places"
+    )
+    p_refresh.add_argument("--states", required=True)
+    p_refresh.add_argument("--year", type=int, default=2024)
+    p_refresh.add_argument("--db", default=str(DEFAULT_DB))
+    p_refresh.set_defaults(func=cmd_refresh_crime)
 
     p_show = sub.add_parser("show", help="show one place with sources")
     p_show.add_argument("name")
