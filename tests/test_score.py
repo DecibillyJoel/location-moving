@@ -15,6 +15,12 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.crime_score(250), 0.0)
         self.assertAlmostEqual(score.crime_score(5000), 0.0)
 
+    def test_property_crime_score_endpoints(self):
+        self.assertAlmostEqual(score.property_crime_score(0), 100.0)
+        self.assertAlmostEqual(score.property_crime_score(800), 50.0)
+        self.assertAlmostEqual(score.property_crime_score(1600), 0.0)
+        self.assertAlmostEqual(score.property_crime_score(5000), 0.0)
+
     def test_rent_score(self):
         self.assertAlmostEqual(score.rent_score(0, 936), 100.0)
         self.assertAlmostEqual(score.rent_score(500, 936), 100.0)
@@ -30,45 +36,63 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.coast_score(4000), 0.0)
 
     def test_total_score_is_weighted_sum(self):
-        self.assertAlmostEqual(
-            score.total_score(
-                {
-                    "walkability": 100,
-                    "amenities": 0,
-                    "commutability": 0,
-                    "cost_of_living": 0,
-                    "crime": 0,
-                    "rent": 50,
-                    "internet": 0,
-                    "coast": 100,
-                    "well_roundedness": 20,
-                }
-            ),
-            15.75,
+        w = score.DEFAULT_WEIGHTS
+        got = score.total_score(
+            {
+                "walkability": 100,
+                "amenities": 0,
+                "commutability": 0,
+                "cost_of_living": 0,
+                "crime": 0,
+                "property_crime": 0,
+                "rent": 50,
+                "internet": 0,
+                "coast": 100,
+                "well_roundedness": 20,
+            }
         )
+        expected = (
+            100 * w["walkability"]
+            + 50 * w["rent"]
+            + 100 * w["coast"]
+            + 20 * w["well_roundedness"]
+        )
+        self.assertAlmostEqual(got, expected)
 
     def test_rent_cap_for(self):
         self.assertAlmostEqual(score.rent_cap_for(18), 936.0)
 
     def test_available_total_renormalizes_missing_metric(self):
+        w = score.DEFAULT_WEIGHTS
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        self.assertAlmostEqual(got, 5.75 / 0.09)
+        expected = (100 * w["walkability"] + 50 * w["rent"]) / (
+            w["walkability"] + w["rent"] + w["coast"]
+        )
+        self.assertAlmostEqual(got, expected)
 
     def test_default_weights(self):
         self.assertEqual(
             score.DEFAULT_WEIGHTS,
             {
                 "well_roundedness": 0.5,
-                "walkability": 0.025,
-                "amenities": 0.0325,
-                "commutability": 0.0975,
-                "cost_of_living": 0.0975,
-                "crime": 0.1075,
-                "rent": 0.065,
-                "internet": 0.075,
+                "walkability": 0.020576,
+                "amenities": 0.026749,
+                "commutability": 0.080247,
+                "cost_of_living": 0.080247,
+                "crime": 0.088477,
+                "property_crime": 0.088477,
+                "rent": 0.053498,
+                "internet": 0.061728,
                 "coast": 0.0,
             },
         )
+
+    def test_weights_sum_and_property_equals_violent(self):
+        self.assertAlmostEqual(sum(score.DEFAULT_WEIGHTS.values()), 1.0, places=5)
+        self.assertEqual(
+            score.DEFAULT_WEIGHTS["property_crime"], score.DEFAULT_WEIGHTS["crime"]
+        )
+        self.assertEqual(score.DEFAULT_WEIGHTS["well_roundedness"], 0.5)
 
     def test_well_roundedness_is_lowest_present_weighted_score(self):
         scores = {
@@ -76,9 +100,21 @@ class ScoreTests(unittest.TestCase):
             "amenities": 40,
             "coast": 10,
             "crime": None,
+            "property_crime": None,
             "well_roundedness": 99,
         }
         self.assertAlmostEqual(score.well_roundedness_score(scores), 40.0)
+        scores = {
+            "walkability": 80,
+            "amenities": 40,
+            "coast": 10,
+            "crime": 55,
+            "property_crime": 30,
+            "well_roundedness": 99,
+        }
+        self.assertAlmostEqual(score.well_roundedness_score(scores), 30.0)
+        scores["crime"] = 25
+        self.assertAlmostEqual(score.well_roundedness_score(scores), 25.0)
         self.assertIsNone(score.well_roundedness_score({"coast": 10, "crime": None}))
 
     def test_internet_score_all_parts_max(self):

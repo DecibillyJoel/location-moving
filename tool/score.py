@@ -5,13 +5,14 @@ import math
 
 DEFAULT_WEIGHTS = {
     "well_roundedness": 0.5,
-    "rent": 0.065,
-    "crime": 0.1075,
-    "internet": 0.075,
-    "amenities": 0.0325,
-    "commutability": 0.0975,
-    "cost_of_living": 0.0975,
-    "walkability": 0.025,
+    "rent": 0.053498,
+    "crime": 0.088477,
+    "property_crime": 0.088477,
+    "internet": 0.061728,
+    "amenities": 0.026749,
+    "commutability": 0.080247,
+    "cost_of_living": 0.080247,
+    "walkability": 0.020576,
     "coast": 0.0,
 }
 AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
@@ -22,6 +23,7 @@ LATENCY_WORST_MS = 80.0
 TESTS_TARGET = 1000
 WALK_M_PER_MIN = 80.0
 CRIME_RATE_CEILING = 250
+PROPERTY_CRIME_RATE_CEILING = 1600
 RENT_ZERO_SHARE = 0.50
 
 
@@ -39,6 +41,10 @@ def walkability_score(nat_walk_ind: float) -> float:
 
 def crime_score(rate_per_100k: float) -> float:
     return clamp(100 * (1 - rate_per_100k / CRIME_RATE_CEILING))
+
+
+def property_crime_score(rate_per_100k: float) -> float:
+    return clamp(100 * (1 - rate_per_100k / PROPERTY_CRIME_RATE_CEILING))
 
 
 def rent_score(rent: float, rent_cap: float, zero_rent: float | None = None) -> float:

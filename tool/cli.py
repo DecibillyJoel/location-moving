@@ -103,6 +103,30 @@ def _crime_flag(record: dict) -> str | None:
     return "ok" if _crime_value(record)[0] is not None else None
 
 
+def _property_crime_flag(record: dict) -> str | None:
+    flags = []
+    months = record.get("property_months_reported")
+    if months is not None and months < 12:
+        flags.append("partial_months")
+    participated = record.get("property_participated_population")
+    agency = record.get("crime_agency_population")
+    if participated is not None and agency is not None and participated < agency:
+        flags.append("partial_population")
+    web_rate = record.get("property_web_rate")
+    fbi_rate = record.get("property_rate")
+    if web_rate is not None and fbi_rate is not None:
+        if fbi_rate <= 0:
+            if web_rate > 0:
+                flags.append("disagree")
+        else:
+            ratio = web_rate / fbi_rate
+            if ratio >= 2 or ratio <= 0.5:
+                flags.append("disagree")
+    if flags:
+        return "+".join(flags)
+    return "ok" if _property_crime_value(record)[0] is not None else None
+
+
 def _sub_scores(
     record: dict,
     rent_cap: float,
@@ -112,6 +136,7 @@ def _sub_scores(
     walk = record.get("nat_walk_ind")
     rent = _rent_value(record)[0]
     rate = _crime_value(record)[0]
+    prop_rate = _property_crime_value(record)[0]
     lat, lon = record.get("lat"), record.get("lon")
     cost_index = record.get("cost_index")
     cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
@@ -142,6 +167,9 @@ def _sub_scores(
         "cost_of_living": cost_score,
         "internet": internet,
         "crime": score.crime_score(rate) if rate is not None else None,
+        "property_crime": (
+            score.property_crime_score(prop_rate) if prop_rate is not None else None
+        ),
         "rent": score.rent_score(rent, rent_cap, zero_rent) if rent is not None else None,
         "coast": score.coast_score(km) if km is not None else None,
     }
@@ -210,6 +238,7 @@ def build_rank_rows(
         if all(value is None for value in sub.values()):
             continue
         _, crime_source = _crime_value(record)
+        prop_rate, property_source = _property_crime_value(record)
         rows.append(
             {
                 "name": record.get("name"),
@@ -257,6 +286,15 @@ def build_rank_rows(
                 "crime_web_rate": record.get("crime_web_rate"),
                 "crime_web_url": record.get("crime_web_url"),
                 "crime_flag": _crime_flag(record),
+                "property_crime_score": (
+                    round(sub["property_crime"], 1) if sub["property_crime"] is not None else None
+                ),
+                "property_rate": prop_rate,
+                "property_crime_source": property_source,
+                "property_crime_months_reported": record.get("property_months_reported"),
+                "property_crime_web_rate": record.get("property_web_rate"),
+                "property_crime_web_url": record.get("property_web_url"),
+                "property_crime_flag": _property_crime_flag(record),
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
                 "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
                 "well_roundedness_score": (
@@ -872,6 +910,25 @@ def cmd_show(args) -> int:
             f"source={_raw(row['crime_web_source'])} fetched={_raw(row['crime_web_fetched_at'])}"
         )
         print(f"  crime web URL: {_raw(row['crime_web_url'])}")
+        print(
+            f"  property crime rate: {row['property_rate']} per 100,000  "
+            f"scope={row['crime_scope']}  agency={row['agency_name']}  year={row['crime_year']}"
+        )
+        _, property_source = _property_crime_value(row)
+        print(f"  property crime source: {_raw(property_source)}")
+        print(
+            f"  property crime quality: months={_raw(row['property_months_reported'])} "
+            f"participated_population={_raw(row['property_participated_population'])} "
+            f"agency_population={_raw(row['crime_agency_population'])} "
+            f"flag={_raw(_property_crime_flag(row))}"
+        )
+        print(
+            f"  property crime web: rate={_raw(row['property_web_rate'])} "
+            f"scope={_raw(row['property_web_scope'])} "
+            f"source={_raw(row['property_web_source'])} "
+            f"fetched={_raw(row['crime_web_fetched_at'])}"
+        )
+        print(f"  property crime web URL: {_raw(row['property_web_url'])}")
         if row["lat"] is not None:
             print(f"  coast distance: {coast.coast_distance_km(row['lat'], row['lon']):.0f} km")
         name = STATE_NAMES.get(row["state"])

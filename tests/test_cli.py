@@ -14,6 +14,7 @@ PITTSBURGH = {
     "lon": -80.0,
     "nat_walk_ind": 16.3,
     "violent_rate": 100.0,
+    "property_rate": 400.0,
     "crime_scope": "city",
     "acs_year": "2024",
     "crime_year": "2024",
@@ -49,6 +50,7 @@ class CliTests(unittest.TestCase):
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
+        self.assertAlmostEqual(r["property_crime_score"], 75.0, places=1)
         self.assertAlmostEqual(r["rent_score"], 66.3, places=1)
         self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
         self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
@@ -63,13 +65,14 @@ class CliTests(unittest.TestCase):
         self.assertAlmostEqual(r["well_roundedness_score"], 55.0, places=1)
         expected = (
             0.5 * r["well_roundedness_score"]
-            + 0.025 * r["walkability_score"]
-            + 0.0325 * r["amenities_score"]
-            + 0.0975 * r["commutability_score"]
-            + 0.0975 * r["cost_of_living_score"]
-            + 0.075 * r["internet_score"]
-            + 0.1075 * r["crime_score"]
-            + 0.065 * r["rent_score"]
+            + 0.020576 * r["walkability_score"]
+            + 0.026749 * r["amenities_score"]
+            + 0.080247 * r["commutability_score"]
+            + 0.080247 * r["cost_of_living_score"]
+            + 0.061728 * r["internet_score"]
+            + 0.088477 * r["crime_score"]
+            + 0.088477 * r["property_crime_score"]
+            + 0.053498 * r["rent_score"]
         )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
@@ -1288,6 +1291,44 @@ class CliTests(unittest.TestCase):
         self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
         self.assertEqual(r["crime_flag"], "partial_months+partial_population")
 
+    def test_rank_uses_web_property_rate_and_flag_variants(self):
+        from tool.cli import build_rank_rows
+
+        place = dict(
+            PITTSBURGH,
+            property_rate=500.0,
+            property_web_rate=900.0,
+            property_months_reported=12,
+            property_participated_population=300000,
+            crime_agency_population=300000,
+        )
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["property_crime_source"], "web")
+        self.assertEqual(r["property_rate"], 900.0)
+        self.assertAlmostEqual(r["property_crime_score"], 43.8, places=1)
+        self.assertEqual(r["property_crime_flag"], "ok")
+        place = dict(PITTSBURGH, property_rate=500.0, property_months_reported=6,
+                     property_participated_population=200000,
+                     crime_agency_population=300000)
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["property_crime_source"], "fbi")
+        self.assertEqual(
+            r["property_crime_flag"], "partial_months+partial_population"
+        )
+        place = dict(PITTSBURGH, property_rate=500.0, property_web_rate=1000.0)
+        r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
+        self.assertEqual(r["property_crime_flag"], "disagree")
+
+    def test_rank_marks_missing_property_crime_as_partial(self):
+        from tool.cli import build_rank_rows
+
+        r = build_rank_rows([dict(PITTSBURGH, property_rate=None, property_web_rate=None)],
+                            wage=20, hours=40, rent_share=0.30)[0]
+        self.assertIsNone(r["property_crime_score"])
+        self.assertIsNone(r["property_crime_source"])
+        self.assertIsNone(r["property_crime_flag"])
+        self.assertTrue(r["partial"])
+
     def test_rank_flags_web_and_fbi_disagreement(self):
         from tool.cli import build_rank_rows
 
@@ -1305,6 +1346,7 @@ class CliTests(unittest.TestCase):
         place = dict(
             PITTSBURGH,
             violent_rate=None,
+            property_rate=None,
             crime_web_rate=None,
             crime_months_reported=None,
             crime_participated_population=None,
@@ -1382,6 +1424,82 @@ class CliTests(unittest.TestCase):
                 "crime web: rate=407.0 scope=city source=SPD fetched=2026-12-28", text
             )
             self.assertIn("crime web URL: https://savannahpd.org/x.pdf", text)
+
+    def test_show_prints_property_crime_lines(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            store.upsert(
+                conn,
+                "places",
+                [
+                    {
+                        "geoid": "1302840", "state": "GA", "name": "Savannah city, Georgia",
+                        "lat": 32.08, "lon": -81.09, "population": 147000,
+                        "median_rent": 1200.0, "median_income": 50000.0, "acs_year": "2024",
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "1302840", "ori": "GA0250100",
+                        "agency_name": "Savannah Police Department", "agency_type": "City",
+                        "crime_scope": "city", "violent_crimes": 76,
+                        "agency_population": 241780, "violent_rate": 31.4, "year": "2024",
+                        "months_reported": 12, "participated_population": 241780,
+                        "property_crimes": 1200, "property_rate": 496.3,
+                        "property_months_reported": 10,
+                        "property_participated_population": 200000,
+                    }
+                ],
+                ("geoid",),
+            )
+            store.upsert(
+                conn,
+                "crime_web",
+                [
+                    {
+                        "geoid": "1302840", "year": "2024", "violent_crimes": 984,
+                        "population": 241780, "rate_per_100k": 407.0, "scope": "city",
+                        "source_name": "SPD", "source_url": "https://savannahpd.org/x.pdf",
+                        "notes": "", "status": "ok", "fetched_at": "2026-12-28",
+                        "property_crimes": 2100, "property_population": 241780,
+                        "property_rate_per_100k": 868.6, "property_scope": "county",
+                        "property_source_name": "GBI",
+                        "property_source_url": "https://gbi.ga.gov/p.pdf",
+                    }
+                ],
+                ("geoid",),
+            )
+            conn.close()
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["show", "Savannah", "--db", str(db)])
+            self.assertEqual(code, 0)
+            text = out.getvalue()
+            self.assertIn("property crime rate: 496.3 per 100,000", text)
+            self.assertIn("property crime source: web", text)
+            self.assertIn(
+                "property crime quality: months=10 participated_population=200000 "
+                "agency_population=241780 flag=partial_months+partial_population",
+                text,
+            )
+            self.assertIn(
+                "property crime web: rate=868.6 scope=county source=GBI fetched=2026-12-28",
+                text,
+            )
+            self.assertIn("property crime web URL: https://gbi.ga.gov/p.pdf", text)
 
     def test_refresh_crime_updates_quality_fields_and_logs_fbi(self):
         import io
