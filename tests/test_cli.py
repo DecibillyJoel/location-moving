@@ -902,6 +902,51 @@ class CliTests(unittest.TestCase):
             conn, store, geoid="2", name="Swissvale borough, Pennsylvania", population=7000
         )
 
+    def test_crime_row_keeps_old_property_when_property_fetch_fails(self):
+        from tool.cli import _crime_row
+
+        existing = {"geoid": "1", "property_crimes": 40,
+                    "property_rate": 500.0, "property_months_reported": 12,
+                    "property_participated_population": 8000, "violent_rate": 10.0}
+        place = {"geoid": "1"}
+        agency = {"ori": "PA0260100", "agency_name": "Dormont Police",
+                  "agency_type": "Borough", "crime_scope": "city"}
+        violent = {"violent_crimes": 2, "agency_population": 8000,
+                   "violent_rate": 25.0, "months_reported": 12,
+                   "participated_population": 8000}
+        row = _crime_row(existing, place, agency, 2024, violent, None)
+        self.assertEqual(row["violent_rate"], 25.0)
+        self.assertEqual(row["property_rate"], 500.0)
+        self.assertEqual(row["property_crimes"], 40)
+        self.assertEqual(row["year"], "2024")
+
+    def test_crime_row_maps_property_fields_and_population(self):
+        from tool.cli import _crime_row
+
+        place = {"geoid": "1"}
+        agency = {"ori": "PA0260100", "agency_name": "Dormont Police",
+                  "agency_type": "Borough", "crime_scope": "city"}
+        prop = {"violent_crimes": 40, "agency_population": 8000,
+                "violent_rate": 500.0, "months_reported": 12,
+                "participated_population": 8000}
+        row = _crime_row(None, place, agency, 2024, None, prop)
+        self.assertEqual(row["property_crimes"], 40)
+        self.assertEqual(row["property_rate"], 500.0)
+        self.assertEqual(row["property_months_reported"], 12)
+        self.assertEqual(row["property_participated_population"], 8000)
+        self.assertEqual(row["agency_population"], 8000)
+        self.assertIsNone(row["violent_rate"])
+
+    def test_property_crime_value_prefers_web_then_fbi(self):
+        from tool.cli import _property_crime_value
+
+        self.assertEqual(
+            _property_crime_value({"property_web_rate": 900.0, "property_rate": 500.0}),
+            (900.0, "web"),
+        )
+        self.assertEqual(_property_crime_value({"property_rate": 500.0}), (500.0, "fbi"))
+        self.assertEqual(_property_crime_value({}), (None, None))
+
     def test_verify_crime_dry_run_prints_plan_without_pi(self):
         import io
         import tempfile
@@ -915,6 +960,23 @@ class CliTests(unittest.TestCase):
             db = Path(d) / "t.sqlite"
             conn = store.connect(db)
             self._seed_place(conn, store)
+            store.upsert(
+                conn,
+                "crime",
+                [
+                    {
+                        "geoid": "4219576", "ori": "PA0260100",
+                        "agency_name": "Dormont Police Department", "agency_type": "Borough",
+                        "crime_scope": "city", "violent_crimes": 8,
+                        "agency_population": 8000, "violent_rate": 100.0, "year": "2024",
+                        "months_reported": 12, "participated_population": 8000,
+                        "property_crimes": 40, "property_rate": 500.0,
+                        "property_months_reported": 12,
+                        "property_participated_population": 8000,
+                    }
+                ],
+                ("geoid",),
+            )
             conn.close()
             out = io.StringIO()
             with mock.patch.object(
@@ -930,6 +992,8 @@ class CliTests(unittest.TestCase):
                 )
             self.assertEqual(code, 0)
             self.assertIn("4219576 Dormont borough, Pennsylvania -> ", out.getvalue())
+            self.assertIn("- FBI violent 100.0", out.getvalue())
+            self.assertIn("- FBI property 500.0", out.getvalue())
             self.assertIn(
                 "plan: 1 places, skipped 0, timeout 180s, workers 4", out.getvalue()
             )
@@ -945,17 +1009,27 @@ class CliTests(unittest.TestCase):
         from tool import cli, store
 
         ok_result = {
-            "violent_crimes": 984, "population": 241780, "rate_per_100k": 407.0,
-            "scope": "city", "source_name": "SPD",
-            "source_url": "https://savannahpd.org/x.pdf", "notes": "", "status": "ok",
+            "violent_crimes": 984, "violent_population": 241780,
+            "violent_rate_per_100k": 407.0, "violent_scope": "city",
+            "violent_source_name": "SPD",
+            "violent_source_url": "https://savannahpd.org/x.pdf",
+            "property_crimes": 5000, "property_population": 241780,
+            "property_rate_per_100k": 2068.0, "property_scope": "city",
+            "property_source_name": "SPD",
+            "property_source_url": "https://savannahpd.org/x.pdf",
+            "notes": "", "status": "ok",
         }
         none_result = {
-            "violent_crimes": None, "population": None, "rate_per_100k": None,
-            "scope": None, "source_name": None, "source_url": None, "notes": "",
-            "status": "no_data",
+            "violent_crimes": None, "violent_population": None,
+            "violent_rate_per_100k": None, "violent_scope": None,
+            "violent_source_name": None, "violent_source_url": None,
+            "property_crimes": None, "property_population": None,
+            "property_rate_per_100k": None, "property_scope": None,
+            "property_source_name": None, "property_source_url": None,
+            "notes": "", "status": "no_data",
         }
 
-        def fake_lookup(name, state, year, fbi_rate, **kwargs):
+        def fake_lookup(name, state, year, fbi_violent, fbi_property, **kwargs):
             if name.startswith("Dormont"):
                 return dict(ok_result)
             return dict(none_result)
@@ -988,6 +1062,7 @@ class CliTests(unittest.TestCase):
             conn = store.connect(db)
             row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '1'").fetchone())
             self.assertEqual(row["rate_per_100k"], 407.0)
+            self.assertEqual(row["property_rate_per_100k"], 2068.0)
             self.assertEqual(row["status"], "ok")
             self.assertEqual(row["year"], "2024")
             self.assertEqual(row["fetched_at"], date.today().isoformat())
@@ -1022,6 +1097,9 @@ class CliTests(unittest.TestCase):
                         "population": None, "rate_per_100k": 100.0, "scope": "city",
                         "source_name": "x", "source_url": "https://x", "notes": "",
                         "status": "ok", "fetched_at": date.today().isoformat(),
+                        "property_crimes": 40, "property_population": 8000,
+                        "property_rate_per_100k": 500.0, "property_scope": "city",
+                        "property_source_name": "x", "property_source_url": "https://x",
                     }
                 ],
                 ("geoid",),
@@ -1046,8 +1124,12 @@ class CliTests(unittest.TestCase):
             conn.commit()
             conn.close()
             result = {
-                "violent_crimes": 900, "population": 100000, "rate_per_100k": 900.0,
-                "scope": "city", "source_name": "y", "source_url": "https://y",
+                "violent_crimes": 900, "violent_population": 100000,
+                "violent_rate_per_100k": 900.0, "violent_scope": "city",
+                "violent_source_name": "y", "violent_source_url": "https://y",
+                "property_crimes": 4000, "property_population": 100000,
+                "property_rate_per_100k": 4000.0, "property_scope": "city",
+                "property_source_name": "y", "property_source_url": "https://y",
                 "notes": "", "status": "ok",
             }
             with mock.patch.object(
@@ -1060,12 +1142,9 @@ class CliTests(unittest.TestCase):
                 )
             self.assertEqual(code, 0)
             conn = store.connect(db)
-            self.assertEqual(
-                conn.execute(
-                    "SELECT rate_per_100k FROM crime_web WHERE geoid = '4219576'"
-                ).fetchone()[0],
-                900.0,
-            )
+            row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '4219576'").fetchone())
+            self.assertEqual(row["rate_per_100k"], 900.0)
+            self.assertEqual(row["property_rate_per_100k"], 4000.0)
             conn.close()
 
             conn = store.connect(db)
@@ -1078,7 +1157,8 @@ class CliTests(unittest.TestCase):
             with mock.patch.object(
                 cli.shutil, "which", return_value="/usr/bin/pi"
             ), mock.patch.object(
-                cli.crime_web, "lookup_place", return_value={**result, "rate_per_100k": 950.0}
+                cli.crime_web, "lookup_place",
+                return_value={**result, "violent_rate_per_100k": 950.0},
             ), redirect_stdout(io.StringIO()):
                 code = cli.main(
                     [
@@ -1104,12 +1184,16 @@ class CliTests(unittest.TestCase):
 
         from tool import cli, store
 
-        def fake_lookup(name, state, year, fbi_rate, **kwargs):
+        def fake_lookup(name, state, year, fbi_violent, fbi_property, **kwargs):
             if name.startswith("Dormont"):
                 raise RuntimeError("pi timed out after 180s")
             return {
-                "violent_crimes": None, "population": None, "rate_per_100k": 300.0,
-                "scope": "city", "source_name": "x", "source_url": "https://x",
+                "violent_crimes": None, "violent_population": None,
+                "violent_rate_per_100k": 300.0, "violent_scope": "city",
+                "violent_source_name": "x", "violent_source_url": "https://x",
+                "property_crimes": None, "property_population": None,
+                "property_rate_per_100k": 800.0, "property_scope": "city",
+                "property_source_name": "x", "property_source_url": "https://x",
                 "notes": "", "status": "ok",
             }
 
@@ -1140,6 +1224,7 @@ class CliTests(unittest.TestCase):
             conn = store.connect(db)
             row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '2'").fetchone())
             self.assertEqual(row["rate_per_100k"], 300.0)
+            self.assertEqual(row["property_rate_per_100k"], 800.0)
 
     def test_verify_crime_missing_pi_exits_one(self):
         import tempfile
@@ -1321,6 +1406,10 @@ class CliTests(unittest.TestCase):
                         "agency_name": "Dormont Police Department", "agency_type": "Borough",
                         "crime_scope": "city", "violent_crimes": 1,
                         "agency_population": 8000, "violent_rate": 12.5, "year": "2023",
+                        "months_reported": 12, "participated_population": 8000,
+                        "property_crimes": 40, "property_rate": 500.0,
+                        "property_months_reported": 12,
+                        "property_participated_population": 8000,
                     }
                 ],
                 ("geoid",),
@@ -1333,23 +1422,70 @@ class CliTests(unittest.TestCase):
                     "participated_population": 8000,
                 }
             }
+            prop_rates = {
+                "PA0260100": {
+                    "violent_crimes": 90, "agency_population": 8000,
+                    "violent_rate": 1125.0, "months_reported": 12,
+                    "participated_population": 8000,
+                }
+            }
             out = io.StringIO()
             with mock.patch.object(
                 cli.keys, "require_key", return_value="FBIKEY"
             ), mock.patch.object(
                 cli.crime, "fetch_violent_many", return_value=rates
-            ) as fetch, redirect_stdout(out):
+            ) as fetch, mock.patch.object(
+                cli.crime, "fetch_property_many", return_value=prop_rates
+            ), redirect_stdout(out):
                 code = cli.main(
                     ["refresh-crime", "--states", "PA", "--db", str(db), "--year", "2024"]
                 )
             self.assertEqual(code, 0)
             self.assertEqual(fetch.call_args[0][0], {"PA0260100": "Dormont Police Department"})
             self.assertEqual(fetch.call_args[0][1], 2024)
-            self.assertIn("fbi: updated 1, failed 0", out.getvalue())
+            self.assertIn(
+                "fbi: violent updated 1, failed 0, property updated 1, failed 0",
+                out.getvalue(),
+            )
             conn = store.connect(db)
             row = dict(conn.execute("SELECT * FROM crime WHERE geoid = '1'").fetchone())
             self.assertEqual(row["violent_rate"], 150.0)
             self.assertEqual(row["months_reported"], 12)
             self.assertEqual(row["participated_population"], 8000)
+            self.assertEqual(row["property_crimes"], 90)
+            self.assertEqual(row["property_rate"], 1125.0)
+            self.assertEqual(row["property_months_reported"], 12)
+            self.assertEqual(row["property_participated_population"], 8000)
             self.assertEqual(row["year"], "2024")
             self.assertEqual(store.last_fetch(conn, "fbi", "PA"), date.today().isoformat())
+            conn.close()
+
+            newer_rates = {
+                "PA0260100": {
+                    "violent_crimes": 13, "agency_population": 8000,
+                    "violent_rate": 160.0, "months_reported": 12,
+                    "participated_population": 8000,
+                }
+            }
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.keys, "require_key", return_value="FBIKEY"
+            ), mock.patch.object(
+                cli.crime, "fetch_violent_many", return_value=newer_rates
+            ), mock.patch.object(
+                cli.crime, "fetch_property_many", return_value={}
+            ), redirect_stdout(out):
+                code = cli.main(
+                    ["refresh-crime", "--states", "PA", "--db", str(db), "--year", "2025"]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "fbi: violent updated 1, failed 0, property updated 0, failed 1",
+                out.getvalue(),
+            )
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime WHERE geoid = '1'").fetchone())
+            self.assertEqual(row["violent_rate"], 160.0)
+            self.assertEqual(row["property_rate"], 1125.0)
+            self.assertEqual(row["property_crimes"], 90)
+            conn.close()

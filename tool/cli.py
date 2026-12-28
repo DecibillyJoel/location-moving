@@ -71,6 +71,14 @@ def _crime_value(record: dict) -> tuple[float | None, str | None]:
     return None, None
 
 
+def _property_crime_value(record: dict) -> tuple[float | None, str | None]:
+    if record.get("property_web_rate") is not None:
+        return record["property_web_rate"], "web"
+    if record.get("property_rate") is not None:
+        return record["property_rate"], "fbi"
+    return None, None
+
+
 def _crime_flag(record: dict) -> str | None:
     flags = []
     months = record.get("crime_months_reported")
@@ -266,6 +274,68 @@ def build_rank_rows(
     return rows
 
 
+CRIME_ROW_KEYS = (
+    "geoid",
+    "ori",
+    "agency_name",
+    "agency_type",
+    "crime_scope",
+    "violent_crimes",
+    "agency_population",
+    "violent_rate",
+    "year",
+    "months_reported",
+    "participated_population",
+    "property_crimes",
+    "property_rate",
+    "property_months_reported",
+    "property_participated_population",
+)
+
+
+def _crime_row(
+    existing: dict | None,
+    place: dict,
+    agency: dict,
+    year: int,
+    violent: dict | None,
+    property_: dict | None,
+) -> dict:
+    row = dict(existing) if existing is not None else {}
+    row.update(
+        {
+            "geoid": place.get("geoid"),
+            "ori": agency.get("ori"),
+            "agency_name": agency.get("agency_name"),
+            "agency_type": agency.get("agency_type"),
+            "crime_scope": agency.get("crime_scope"),
+            "year": str(year),
+        }
+    )
+    if violent is not None:
+        row.update(
+            {
+                "violent_crimes": violent.get("violent_crimes"),
+                "agency_population": violent.get("agency_population"),
+                "violent_rate": violent.get("violent_rate"),
+                "months_reported": violent.get("months_reported"),
+                "participated_population": violent.get("participated_population"),
+            }
+        )
+    if property_ is not None:
+        row.update(
+            {
+                "property_crimes": property_.get("violent_crimes"),
+                "property_rate": property_.get("violent_rate"),
+                "property_months_reported": property_.get("months_reported"),
+                "property_participated_population": property_.get("participated_population"),
+            }
+        )
+        if violent is None:
+            row["agency_population"] = property_.get("agency_population")
+    return {key: row.get(key) for key in CRIME_ROW_KEYS}
+
+
 def cmd_fetch(args) -> int:
     conn = store.connect(Path(args.db))
     census_key = keys.require_key("CENSUS_API_KEY")
@@ -330,26 +400,29 @@ def cmd_fetch(args) -> int:
                 matched.append((place, agency))
 
         agency_by_ori = {agency["ori"]: agency["agency_name"] for _, agency in matched}
-        crime_rates = crime.fetch_violent_many(agency_by_ori, args.crime_year, fbi_key)
-        if len(crime_rates) < len(agency_by_ori):
+        existing_by_geoid = {
+            row["geoid"]: dict(row)
+            for row in conn.execute(
+                "SELECT c.* FROM crime c JOIN places p ON p.geoid = c.geoid WHERE p.state = ?",
+                (state,),
+            ).fetchall()
+        }
+        violent_rates = crime.fetch_violent_many(agency_by_ori, args.crime_year, fbi_key)
+        property_rates = crime.fetch_property_many(agency_by_ori, args.crime_year, fbi_key)
+        if len(violent_rates) < len(agency_by_ori):
             print(
-                f"warning: {len(agency_by_ori) - len(crime_rates)} agencies failed to fetch for {state}"
+                f"warning: {len(agency_by_ori) - len(violent_rates)} agencies failed to fetch for {state}"
             )
 
         crime_rows = []
         for place, agency in matched:
-            if agency["ori"] not in crime_rates:
+            existing = existing_by_geoid.get(place["geoid"])
+            violent = violent_rates.get(agency["ori"])
+            prop = property_rates.get(agency["ori"])
+            if existing is None and violent is None and prop is None:
                 continue
             crime_rows.append(
-                {
-                    "geoid": place["geoid"],
-                    "ori": agency["ori"],
-                    "agency_name": agency["agency_name"],
-                    "agency_type": agency["agency_type"],
-                    "crime_scope": agency["crime_scope"],
-                    "year": str(args.crime_year),
-                    **crime_rates[agency["ori"]],
-                }
+                _crime_row(existing, place, agency, args.crime_year, violent, prop)
             )
         store.upsert(conn, "walkability", walk_rows, ("geoid",))
         store.log_fetch(conn, "walkability", state, today)
@@ -358,7 +431,10 @@ def cmd_fetch(args) -> int:
         )
         store.upsert(conn, "crime", crime_rows, ("geoid",))
         store.log_fetch(conn, "crime", state, today)
-        print(f"crime {state}: {len(crime_rows)} rows, {len(crime_rates)} agencies")
+        print(
+            f"crime {state}: {len(crime_rows)} rows, violent {len(violent_rates)} agencies, "
+            f"property {len(property_rates)} agencies"
+        )
 
     try:
         rpp = bea.fetch_state_rpp(bea_key)
@@ -596,7 +672,11 @@ def cmd_verify_crime(args) -> int:
     if args.dry_run:
         for place in selected:
             summary = crime_web.prompt_summary(
-                place["name"], place["state"], args.year, place.get("violent_rate")
+                place["name"],
+                place["state"],
+                args.year,
+                place.get("violent_rate"),
+                place.get("property_rate"),
             )
             print(f"{place['geoid']} {place['name']} -> {summary}")
         print(plan)
@@ -617,6 +697,7 @@ def cmd_verify_crime(args) -> int:
                 place["state"],
                 args.year,
                 place.get("violent_rate"),
+                place.get("property_rate"),
                 pi_path=args.pi,
                 timeout=args.timeout,
             )
@@ -667,32 +748,40 @@ def cmd_refresh_crime(args) -> int:
         ).fetchall()
     ]
     agency_names = {row["ori"]: row["agency_name"] for row in rows if row["ori"]}
-    rates = crime.fetch_violent_many(agency_names, args.year, key)
+    violent_rates = crime.fetch_violent_many(agency_names, args.year, key)
+    property_rates = crime.fetch_property_many(agency_names, args.year, key)
     updated_rows = []
-    failed = 0
+    violent_updated = violent_failed = property_updated = property_failed = 0
     written_states = set()
     for row in rows:
-        result = rates.get(row["ori"])
-        if result is None:
-            failed += 1
-            continue
-        updated_rows.append(
-            {
-                "geoid": row["geoid"],
-                "ori": row["ori"],
-                "agency_name": row["agency_name"],
-                "agency_type": row["agency_type"],
-                "crime_scope": row["crime_scope"],
-                "year": str(args.year),
-                **result,
-            }
-        )
+        ori = row["ori"]
+        violent = violent_rates.get(ori)
+        prop = property_rates.get(ori)
+        if violent is None:
+            violent_failed += 1
+        else:
+            violent_updated += 1
+        if prop is None:
+            property_failed += 1
+        else:
+            property_updated += 1
+        place = {"geoid": row["geoid"]}
+        agency = {
+            "ori": row["ori"],
+            "agency_name": row["agency_name"],
+            "agency_type": row["agency_type"],
+            "crime_scope": row["crime_scope"],
+        }
+        updated_rows.append(_crime_row(row, place, agency, args.year, violent, prop))
         written_states.add(row["place_state"])
     store.upsert(conn, "crime", updated_rows, ("geoid",))
     for state in states:
         if state in written_states:
             store.log_fetch(conn, "fbi", state, today)
-    print(f"fbi: updated {len(updated_rows)}, failed {failed}")
+    print(
+        f"fbi: violent updated {violent_updated}, failed {violent_failed}, "
+        f"property updated {property_updated}, failed {property_failed}"
+    )
     return 0
 
 
