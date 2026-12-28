@@ -1,17 +1,24 @@
 """Score place metrics on a 0 to 100 scale. Higher is better."""
 from __future__ import annotations
 
+import math
+
 DEFAULT_WEIGHTS = {
-    "walkability": 0.12,
-    "amenities": 0.15,
-    "commutability": 0.15,
-    "cost_of_living": 0.15,
-    "crime": 0.18,
-    "rent": 0.25,
+    "walkability": 0.10,
+    "amenities": 0.13,
+    "commutability": 0.13,
+    "cost_of_living": 0.13,
+    "crime": 0.15,
+    "rent": 0.21,
+    "internet": 0.15,
     "coast": 0.0,
 }
 AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
 COMMUTE_PART_WEIGHTS = {"grocery": 30, "pharmacy": 15, "essentials": 20, "transit": 15, "transit_freq": 20}
+INTERNET_PART_WEIGHTS = {"wired": 30, "fast": 30, "latency": 25, "tests": 15}
+LATENCY_BEST_MS = 20.0
+LATENCY_WORST_MS = 80.0
+TESTS_TARGET = 1000
 WALK_M_PER_MIN = 80.0
 CRIME_RATE_CEILING = 250
 
@@ -44,6 +51,30 @@ def coast_score(distance_km: float) -> float:
 def cost_of_living_score(index: float) -> float:
     """Return 100 at an index of 80 or less, 50 at 100, and 0 at 120 or more."""
     return clamp(100 * (120 - index) / 40)
+
+
+def internet_score(
+    wired_share: float | None,
+    fast_share: float | None,
+    latency_ms: float | None,
+    tests: int | None,
+) -> float | None:
+    """Weighted mean of the present internet parts. None when every argument is None."""
+    parts: dict[str, float] = {}
+    if wired_share is not None:
+        parts["wired"] = clamp(100 * wired_share)
+    if fast_share is not None:
+        parts["fast"] = clamp(100 * fast_share)
+    if latency_ms is not None:
+        parts["latency"] = clamp(
+            100 * (LATENCY_WORST_MS - latency_ms) / (LATENCY_WORST_MS - LATENCY_BEST_MS)
+        )
+    if tests is not None:
+        parts["tests"] = clamp(100 * math.log10(1 + tests) / math.log10(1 + TESTS_TARGET))
+    if not parts:
+        return None
+    total_weight = sum(INTERNET_PART_WEIGHTS[key] for key in parts)
+    return sum(parts[key] * INTERNET_PART_WEIGHTS[key] for key in parts) / total_weight
 
 
 def amenity_score(counts: dict[str, int]) -> float:
