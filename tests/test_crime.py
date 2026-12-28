@@ -88,6 +88,34 @@ class CrimeTests(unittest.TestCase):
         self.assertIsNone(got["violent_rate"])
         self.assertEqual(got["months_reported"], 0)
 
+    def test_fetch_property_uses_property_endpoint(self):
+        payload = summarized_payload([200] * 12, 100000)
+        seen = {}
+
+        def http(url, params, timeout):
+            seen["url"] = url
+            return FakeResponse(payload)
+
+        got = crime.fetch_property(
+            "PA0260100", "Pittsburgh Bureau of Police", 2024, "KEY", http=http
+        )
+        self.assertTrue(seen["url"].endswith("/summarized/agency/PA0260100/P"))
+        self.assertEqual(got["violent_crimes"], 2400)
+        self.assertEqual(got["violent_rate"], 2400.0)
+        self.assertEqual(got["months_reported"], 12)
+
+    def test_fetch_property_many_returns_property_rates(self):
+        payload = summarized_payload([100] * 12, 50000)
+        got = crime.fetch_property_many(
+            {"PA0260100": "Pittsburgh Bureau of Police"},
+            2024,
+            "KEY",
+            http=lambda *a, **k: FakeResponse(payload),
+            workers=2,
+            rounds=1,
+        )
+        self.assertEqual(got["PA0260100"]["violent_crimes"], 1200)
+
     def test_fetch_agencies_flattens_county_dict(self):
         payload = {
             "ALLEGHENY": [

@@ -24,6 +24,7 @@ PLACE_SUFFIXES = (
     "cdp",
 )
 AGENCY_CUT_WORDS = ("police", "bureau", "sheriff", "department", "constable")
+OFFENSE_CODES = {"violent": "V", "property": "P"}
 
 
 def _strip_suffixes(text: str) -> str:
@@ -116,16 +117,24 @@ def fetch_agencies(state_abbr: str, key: str, http=requests.get) -> list[dict]:
     return out
 
 
-def fetch_violent(
-    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
+def fetch_offenses(
+    ori: str,
+    agency_name: str,
+    year: int,
+    key: str,
+    kind: str = "violent",
+    http=requests.get,
+    attempts: int = 8,
 ) -> dict:
+    if kind not in OFFENSE_CODES:
+        raise ValueError(f"unknown offense kind: {kind}")
     params = {
         "from": f"01-{year}",
         "to": f"12-{year}",
         "type": "counts",
         "API_KEY": key,
     }
-    url = f"{CDE}/summarized/agency/{ori}/V"
+    url = f"{CDE}/summarized/agency/{ori}/{OFFENSE_CODES[kind]}"
     data = _get_json(url, params, http, attempts=attempts)
     actuals = (data.get("offenses") or {}).get("actuals") or {}
     monthly = actuals.get(f"{agency_name} Offenses")
@@ -160,10 +169,27 @@ def fetch_violent(
     }
 
 
-def fetch_violent_many(
+def fetch_violent(
+    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
+) -> dict:
+    return fetch_offenses(
+        ori, agency_name, year, key, kind="violent", http=http, attempts=attempts
+    )
+
+
+def fetch_property(
+    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
+) -> dict:
+    return fetch_offenses(
+        ori, agency_name, year, key, kind="property", http=http, attempts=attempts
+    )
+
+
+def fetch_offenses_many(
     agency_names: dict[str, str],
     year: int,
     key: str,
+    kind: str = "violent",
     http=requests.get,
     workers: int = 64,
     rounds: int = 8,
@@ -177,8 +203,14 @@ def fetch_violent_many(
 
         def one(ori):
             try:
-                return ori, fetch_violent(
-                    ori, agency_names[ori], year, key, http=http, attempts=1
+                return ori, fetch_offenses(
+                    ori,
+                    agency_names[ori],
+                    year,
+                    key,
+                    kind=kind,
+                    http=http,
+                    attempts=1,
                 )
             except Exception:
                 return ori, None
@@ -194,6 +226,44 @@ def fetch_violent_many(
         if pending and round_index < rounds - 1:
             time.sleep(2)
     return results
+
+
+def fetch_violent_many(
+    agency_names: dict[str, str],
+    year: int,
+    key: str,
+    http=requests.get,
+    workers: int = 64,
+    rounds: int = 8,
+) -> dict[str, dict]:
+    return fetch_offenses_many(
+        agency_names,
+        year,
+        key,
+        kind="violent",
+        http=http,
+        workers=workers,
+        rounds=rounds,
+    )
+
+
+def fetch_property_many(
+    agency_names: dict[str, str],
+    year: int,
+    key: str,
+    http=requests.get,
+    workers: int = 64,
+    rounds: int = 8,
+) -> dict[str, dict]:
+    return fetch_offenses_many(
+        agency_names,
+        year,
+        key,
+        kind="property",
+        http=http,
+        workers=workers,
+        rounds=rounds,
+    )
 
 
 def _placeholder_county(normalized: str) -> bool:
