@@ -413,6 +413,10 @@ def cmd_fetch(args) -> int:
             print(
                 f"warning: {len(agency_by_ori) - len(violent_rates)} agencies failed to fetch for {state}"
             )
+        if len(property_rates) < len(agency_by_ori):
+            print(
+                f"warning: {len(agency_by_ori) - len(property_rates)} property agencies failed to fetch for {state}"
+            )
 
         crime_rows = []
         for place, agency in matched:
@@ -765,6 +769,8 @@ def cmd_refresh_crime(args) -> int:
             property_failed += 1
         else:
             property_updated += 1
+        if violent is None and prop is None:
+            continue
         place = {"geoid": row["geoid"]}
         agency = {
             "ori": row["ori"],
