@@ -1137,6 +1137,9 @@ class CliTests(unittest.TestCase):
                 "crime web: fetched 1, failed 1, skipped 0, ok 1, no_data 0",
                 out.getvalue(),
             )
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '2'").fetchone())
+            self.assertEqual(row["rate_per_100k"], 300.0)
 
     def test_verify_crime_missing_pi_exits_one(self):
         import tempfile

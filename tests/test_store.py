@@ -277,6 +277,12 @@ class StoreTests(unittest.TestCase):
                 "CREATE TABLE walkability (geoid TEXT PRIMARY KEY, nat_walk_ind REAL, "
                 "block_group TEXT);"
             )
+            raw.execute(
+                "INSERT INTO crime (geoid, ori, agency_name, agency_type, crime_scope, "
+                "violent_crimes, agency_population, violent_rate, year) "
+                "VALUES ('1', 'PA1', 'Dept', 'City', 'city', 10, 1000, 1000.0, '2024')"
+            )
+            raw.commit()
             raw.close()
             conn = store.connect(path)
             crime_cols = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
@@ -286,6 +292,11 @@ class StoreTests(unittest.TestCase):
                 row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
             self.assertIn("crime_web", tables)
+            row = dict(conn.execute("SELECT * FROM crime WHERE geoid = '1'").fetchone())
+            self.assertEqual(row["violent_rate"], 1000.0)
+            self.assertEqual(row["violent_crimes"], 10)
+            self.assertIsNone(row["months_reported"])
+            self.assertIsNone(row["participated_population"])
             conn.close()
 
     def test_places_attach_crime_quality_and_web_rows(self):

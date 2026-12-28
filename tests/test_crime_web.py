@@ -76,6 +76,18 @@ class CrimeWebTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             crime_web.parse_result('{"rate_per_100k": -1}')
 
+    def test_parse_result_rejects_non_finite_numbers(self):
+        got = crime_web.parse_result('{"rate_per_100k": NaN}')
+        self.assertIsNone(got["rate_per_100k"])
+        self.assertEqual(got["status"], "no_data")
+        got = crime_web.parse_result('{"rate_per_100k": Infinity}')
+        self.assertIsNone(got["rate_per_100k"])
+        got = crime_web.parse_result(
+            '{"violent_crimes": NaN, "population": 1000, "rate_per_100k": 100}'
+        )
+        self.assertIsNone(got["violent_crimes"])
+        self.assertEqual(got["rate_per_100k"], 100.0)
+
     def test_parse_result_no_data_and_field_limits(self):
         got = crime_web.parse_result(
             '{"violent_crimes": null, "population": null, "rate_per_100k": null, '

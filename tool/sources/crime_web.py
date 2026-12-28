@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 
 TOOLS = "web_search,fetch_content,get_search_content,source_check"
@@ -85,6 +86,8 @@ def _first_json(text: str) -> dict:
 
 def _number(value) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
         return None
     return value
 
