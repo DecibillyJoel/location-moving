@@ -6,6 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /work
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 libbz2-1.0 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
