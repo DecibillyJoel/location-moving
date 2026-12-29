@@ -412,13 +412,12 @@ class CliTests(unittest.TestCase):
         self.assertTrue(rows[0]["partial"])
         self.assertIsNone(rows[0]["crime_score"])
 
-    def test_rank_has_no_coast_columns(self):
+    def test_rank_columns_match_report_columns(self):
         from tool.cli import build_rank_rows
 
         rows = build_rank_rows([PITTSBURGH], wage=18, hours=40, rent_share=0.30)
-        self.assertNotIn("coast_km", rows[0])
-        self.assertNotIn("coast_score", rows[0])
-        self.assertFalse(any("coast" in column for column in COLUMNS))
+        self.assertEqual(set(rows[0].keys()), set(COLUMNS))
+        self.assertFalse(any(column.endswith("_km") for column in COLUMNS))
 
     def test_format_table_aligns_columns(self):
         out = format_table([{"name": "A", "total_score": 50.0}], ["name", "total_score"])

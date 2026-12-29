@@ -31,7 +31,6 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 ## User decisions
 
 - States: GA and PA first. Add other states by flag later.
-- Coast: a weight, not a filter.
 - Budget: one renter, $20 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($1,040 per month).
 - No commute anchor. The job is remote.
 - Move date: open.
@@ -121,7 +120,6 @@ Each metric gives a score from 0 to 100. Higher is better.
 - A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
 - A state police rate covers the troop's patrol area in the county. It is not the town's own rate.
 - The EPA index uses 2019 block groups, which follow 2010 Census block group codes. The tool joins on the 2010 block group from the Census Geocoder.
-- Coast distance uses fixed reference points. It is approximate.
 - HUD Fair Market Rent is one value for the whole county. Two places in the same county get the same rent value.
 - Zillow values are asking rents, not total cost. Some listings exclude utilities, parking, deposits, and fees.
 - The Zillow sample is up to 4 results per place. Building cards use some of the slots. A place can have 0, 1, or 2 priced 1-bedroom listings.

@@ -11,10 +11,9 @@ class ConfigTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def test_default_config_keeps_weights_without_coast(self):
+    def test_default_config_weights_match_defaults(self):
         cfg = config.load_config()
         self.assertEqual(cfg.weights, score.DEFAULT_WEIGHTS)
-        self.assertNotIn("coast", cfg.weights)
         self.assertEqual(cfg.params.amenity_targets, score.AMENITY_TARGETS)
         self.assertEqual(cfg.crime_web["provider"], "file")
 
@@ -47,7 +46,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_unknown_weight_raises(self):
         with tempfile.TemporaryDirectory() as d:
-            path = self._write(d, "[weights]\ncoast = 0.1\n")
+            path = self._write(d, "[weights]\nunknown_metric = 0.1\n")
             with self.assertRaises(config.ConfigError):
                 config.load_config(path)
 
