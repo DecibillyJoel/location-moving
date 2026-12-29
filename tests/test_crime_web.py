@@ -25,6 +25,7 @@ class CrimeWebTests(unittest.TestCase):
             "return null rates",
             "write the reason in notes, and stop",
             "county, or state police report that covers this place is acceptable",
+            '{"error": "no web access tool available"}',
         ):
             self.assertIn(text, prompt)
         self.assertNotIn("at most", prompt)
@@ -53,17 +54,78 @@ class CrimeWebTests(unittest.TestCase):
         )
         self.assertEqual(command[0], "pi")
         self.assertIn("--print", command)
+        self.assertEqual(
+            command[command.index("--print") + 1:command.index("--print") + 3],
+            ["--mode", "json"],
+        )
         self.assertIn("--no-session", command)
         self.assertIn("--no-mcp", command)
         self.assertIn("--no-skills", command)
-        self.assertIn("--no-tools", command)
+        self.assertIn("--no-prompt-templates", command)
+        self.assertIn("--no-context-files", command)
+        self.assertIn("--system-prompt", command)
         self.assertNotIn("--model", command)
-        tools = command[command.index("--tools") + 1]
-        self.assertEqual(tools, "web_search,fetch_content,get_search_content,source_check")
+        self.assertNotIn("--no-tools", command)
+        self.assertNotIn("--tools", command)
+        self.assertNotIn("web_search", " ".join(command))
         self.assertEqual(
             command[-1],
             crime_web.build_prompt("Savannah city, Georgia", "GA", 2024, 31.4, 1900.0),
         )
+
+    def test_harness_commands_have_no_tool_whitelist(self):
+        forbidden = (
+            "--tools",
+            "--no-tools",
+            "--allowedTools",
+            "--allowed-tools",
+            "--allow-tool",
+            "--available-tools",
+            "--exclude-tools",
+            "--excluded-tools",
+        )
+        expected = {
+            "pi": ("pi", ["--print", "--mode", "json", "--no-session", "--system-prompt"]),
+            "claude": (
+                "claude",
+                ["-p", "--system-prompt", "--no-session-persistence", "--output-format", "json"],
+            ),
+            "codex": ("codex", ["exec", "--json", "--ephemeral", "--skip-git-repo-check"]),
+            "gemini": ("gemini", ["--prompt", "--output-format", "json"]),
+            "opencode": ("opencode", ["run", "--format", "json"]),
+            "cursor": ("agent", ["-p", "--output-format", "json", "--trust"]),
+            "copilot": ("copilot", ["-p", "-s", "--no-ask-user"]),
+            "aider": ("aider", ["--message", "--yes-always", "--dry-run"]),
+            "goose": ("goose", ["run", "--no-session", "-q", "--system", "-t"]),
+            "amp": ("amp", ["--execute", "--stream-json"]),
+            "kimi": ("kimi", ["--prompt", "--output-format", "stream-json"]),
+            "qwen": (
+                "qwen",
+                ["-p", "--output-format", "json", "--system-prompt", "--safe-mode"],
+            ),
+            "crush": ("crush", ["run", "--quiet"]),
+        }
+        self.assertEqual(set(crime_web.HARNESSES), set(expected))
+        for name, (binary, flags) in expected.items():
+            command = crime_web.agent_command(
+                name, binary, "Savannah city, Georgia", "GA", 2024, 31.4, 1900.0
+            )
+            self.assertEqual(command[0], binary)
+            for flag in flags:
+                self.assertIn(flag, command)
+            for flag in forbidden:
+                self.assertNotIn(flag, command)
+            self.assertNotIn("--model", command)
+            joined = "\n".join(command)
+            self.assertIn(crime_web.SYSTEM_PROMPT, joined)
+            self.assertIn("Find the official police department", joined)
+
+    def test_parse_result_error_json_has_error_status(self):
+        got = crime_web.parse_result('{"error": "no web access tool available"}')
+        self.assertEqual(got["status"], "error")
+        self.assertEqual(got["notes"], "no web access tool available")
+        self.assertIsNone(got["violent_rate_per_100k"])
+        self.assertIsNone(got["property_rate_per_100k"])
 
     def test_parse_result_accepts_json_and_code_fence(self):
         text = (
@@ -191,6 +253,25 @@ class CrimeWebTests(unittest.TestCase):
             crime_web.pi_command("pi", "Savannah city, Georgia", "GA", 2024, 31.4, 1900.0),
         )
 
+    def test_lookup_place_uses_selected_harness_command(self):
+        seen = {}
+
+        def runner(command, timeout):
+            seen["command"] = command
+            return '{"violent_rate_per_100k": 100}'
+
+        result = crime_web.lookup_place(
+            "Savannah city, Georgia", "GA", 2024, 31.4, 1900.0,
+            harness="claude", timeout=30, runner=runner,
+        )
+        self.assertEqual(result["violent_rate_per_100k"], 100.0)
+        self.assertEqual(
+            seen["command"],
+            crime_web.agent_command(
+                "claude", "claude", "Savannah city, Georgia", "GA", 2024, 31.4, 1900.0
+            ),
+        )
+
     def test_lookup_place_propagates_runner_error(self):
         def runner(command, timeout):
             raise RuntimeError("pi timed out after 30s")
@@ -282,6 +363,75 @@ class CrimeWebTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "pi returned no answer"):
             crime_web.default_runner([sys.executable, "-c", "pass"], 10)
+
+    def _run_output(self, output: str, harness: str) -> str:
+        import sys
+
+        script = f"import sys\nsys.stdout.write({output!r})\n"
+        return crime_web.default_runner(
+            [sys.executable, "-c", script], 10, harness=harness
+        )
+
+    def test_default_runner_reads_result_json_harnesses(self):
+        import json
+
+        answer = '{"violent_rate_per_100k": 100}'
+        result = json.dumps(
+            {"type": "result", "is_error": False, "result": answer}
+        )
+        for harness in ("claude", "cursor", "amp"):
+            self.assertEqual(self._run_output(result + "\n", harness), answer)
+        qwen = json.dumps(
+            [{"type": "system"}, {"type": "result", "result": answer}]
+        )
+        self.assertEqual(self._run_output(qwen + "\n", "qwen"), answer)
+
+    def test_default_runner_raises_on_result_error(self):
+        import json
+
+        output = json.dumps(
+            {"type": "result", "is_error": True, "result": "auth failed"}
+        )
+        with self.assertRaisesRegex(RuntimeError, "claude returned an error: auth failed"):
+            self._run_output(output + "\n", "claude")
+
+    def test_default_runner_reads_codex_and_kimi_jsonl(self):
+        import json
+
+        answer = '{"violent_rate_per_100k": 100}'
+        codex = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "first"}},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": answer}},
+            {"type": "turn.completed"},
+        ]
+        codex_output = "\n".join(json.dumps(event) for event in codex) + "\n"
+        self.assertEqual(self._run_output(codex_output, "codex"), answer)
+        kimi = [
+            {"role": "assistant", "content": "checking", "tool_calls": [{"id": "1"}]},
+            {"role": "tool", "content": "result"},
+            {"role": "assistant", "content": answer},
+        ]
+        kimi_output = "\n".join(json.dumps(event) for event in kimi) + "\n"
+        self.assertEqual(self._run_output(kimi_output, "kimi"), answer)
+
+    def test_default_runner_reads_gemini_and_opencode_json(self):
+        import json
+
+        answer = '{"violent_rate_per_100k": 100}'
+        gemini = json.dumps({"response": answer, "stats": {}}) + "\n"
+        self.assertEqual(self._run_output(gemini, "gemini"), answer)
+        opencode = (
+            json.dumps({"type": "text", "part": {"text": "thinking"}}) + "\n"
+            + json.dumps({"type": "text", "part": {"text": answer}}) + "\n"
+        )
+        self.assertEqual(self._run_output(opencode, "opencode"), answer)
+
+    def test_default_runner_reads_text_harnesses(self):
+        answer = '{"violent_rate_per_100k": 100}'
+        for harness in ("aider", "copilot", "crush", "goose"):
+            self.assertEqual(self._run_output(answer + "\n", harness), answer)
+        with self.assertRaisesRegex(RuntimeError, "claude returned no answer"):
+            self._run_output("", "claude")
 
     def test_row_for_maps_both_kinds(self):
         row = crime_web.row_for(
@@ -397,7 +547,12 @@ class CrimeProviderTests(unittest.TestCase):
         self.assertEqual(crime_web.build_provider({"provider": "file", "file": "/tmp/x.json"}).mode, "file")
         command = crime_web.build_provider({"provider": "command", "command": ["echo", "x"]})
         self.assertEqual(command.mode, "command")
-        self.assertEqual(crime_web.build_provider({"provider": "pi"}).mode, "pi")
+        for name, spec in crime_web.HARNESSES.items():
+            provider = crime_web.build_provider({"provider": name})
+            self.assertEqual(provider.mode, name)
+            self.assertEqual(provider.binary, spec.binary)
+        custom = crime_web.build_provider({"provider": "claude", "claude_path": "/opt/claude"})
+        self.assertEqual(custom.binary, "/opt/claude")
         with self.assertRaises(ProviderError):
             crime_web.build_provider({"provider": "command"})
         with self.assertRaises(ProviderError):

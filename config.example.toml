@@ -51,9 +51,11 @@ tech = 1
 nerd = 1
 
 [crime_web]
-# Provider modes: file, command, pi, none.
+# Provider modes: file, command, pi, claude, codex, gemini, opencode, cursor,
+# copilot, aider, goose, amp, kimi, qwen, crush, none.
 # file reads a JSON or CSV lookup file. command runs your own program.
-# pi uses the optional pi CLI adapter. none disables verification.
+# Each agent mode runs the matching CLI without a tool whitelist.
+# none disables verification.
 provider = "file"
 # A relative path resolves from the config file directory.
 file = "data/crime_lookup.json"
@@ -61,6 +63,8 @@ file = "data/crime_lookup.json"
 # {fbi_violent} {fbi_property} {prompt}. Use a list to avoid command line quoting.
 # command = ["python", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
 # timeout = 180
+# Override an agent binary with <mode>_path, for example pi_path or claude_path.
 # pi_path = "pi"
-# The command and pi child processes keep your other environment variables.
+# claude_path = "claude"
+# The command and agent child processes keep your other environment variables.
 # They do not receive the tool's data-source key variables.
