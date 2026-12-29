@@ -6,6 +6,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Requirements
 
+- Windows, Linux, or macOS.
 - Python 3.11 or later.
 - Network access for data downloads.
 - Free API keys for some sources. See the key list below.
@@ -31,6 +32,8 @@ Windows PowerShell:
 Copy-Item .env.example .env
 ```
 
+If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1`.
+
 Fill `.env` with your API keys. Then run the commands in the Usage section.
 
 The bootstrap creates `.venv`, installs the pinned dependencies from `requirements.txt`, and installs the package in editable mode. It does not change the pinned dependency versions.
@@ -40,11 +43,19 @@ The install adds a `places` command. You can also run the tool with `python -m t
 Manual setup without the bootstrap script:
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+. .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install --no-deps -e .
 ```
+
+## Windows Notes
+
+- Some Windows systems do not have a `python3` command. Use `python` or `py` on Windows.
+- If PowerShell blocks `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process Bypass` in the same window.
+- Use the array form for the `command` crime provider. Windows command line quoting rules differ from POSIX shell quoting rules.
+- If a `.cmd` shim does not start, set the command to the full path of the script or executable.
+- `pyarrow 27.0.0` has no Windows ARM64 wheel. Use x64 Python, WSL, or the container on Windows ARM64.
 
 ## Optional: Container
 
@@ -108,22 +119,22 @@ All these paths are local caches under the project home. The repo ignores them. 
 Run the steps in this order for a new area.
 
 ```sh
-python3 -m tool fetch --states GA,PA
-python3 -m tool access --states GA,PA
-python3 -m tool internet --states GA,PA
-python3 -m tool rent --states GA,PA --top 100 --dry-run
-python3 -m tool rent --states GA,PA --top 100
-python3 -m tool verify-crime --states GA,PA --top 100 --dry-run
-python3 -m tool verify-crime --states GA,PA --top 100
-python3 -m tool rank --states GA,PA --wage 20 --hours 40 --rent-share 0.30 --out reports/shortlist.csv
+places fetch --states GA,PA
+places access --states GA,PA
+places internet --states GA,PA
+places rent --states GA,PA --top 100 --dry-run
+places rent --states GA,PA --top 100
+places verify-crime --states GA,PA --top 100 --dry-run
+places verify-crime --states GA,PA --top 100
+places rank --states GA,PA --wage 20 --hours 40 --rent-share 0.30 --out reports/shortlist.csv
 ```
 
 Other commands:
 
 ```sh
-python3 -m tool refresh-crime --states GA,PA --year 2024
-python3 -m tool show "Pittsburgh city, Pennsylvania"
-python3 -m tool rank --help
+places refresh-crime --states GA,PA --year 2024
+places show "Pittsburgh city, Pennsylvania"
+places rank --help
 ```
 
 The default rent cap is 30% of gross pay. For $20 per hour at 40 hours per week, the cap is $1,040 per month. Use `--wage`, `--hours`, and `--rent-share` to change it.
@@ -209,12 +220,12 @@ Example JSON record:
 ]
 ```
 
-A command provider template uses these placeholders: `{geoid}`, `{name}`, `{state}`, `{year}`, `{fbi_violent}`, `{fbi_property}`, and `{prompt}`. The tool does not run the command through a shell.
+A command provider template uses these placeholders: `{geoid}`, `{name}`, `{state}`, `{year}`, `{fbi_violent}`, `{fbi_property}`, and `{prompt}`. The tool does not run the command through a shell. On Windows, use the array form.
 
 ```toml
 [crime_web]
 provider = "command"
-command = ["python3", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
+command = ["python", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
 timeout = 180
 ```
 
@@ -260,10 +271,10 @@ See `docs/design.md` for the full formula of each metric.
 Run the unit tests from the repo root.
 
 ```sh
-python3 -m unittest discover -s tests
+python -m unittest discover -s tests
 ```
 
-The tests use fake HTTP functions and temporary files. They do not call live APIs or need API keys.
+The tests use fake HTTP functions and temporary files. They do not call live APIs or need API keys. The GitHub Actions workflow runs the tests on Linux and Windows.
 
 ## License
 

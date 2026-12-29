@@ -187,6 +187,13 @@ class NetTests(unittest.TestCase):
         self.assertEqual(got["PATH"], "/bin")
         self.assertEqual(got["OTHER"], "value")
 
+    def test_clean_child_env_matches_sensitive_names_without_case(self):
+        env = {"custom_api_token": "token", "PATH": "/bin"}
+        with mock.patch("tool.net.os.environ", env):
+            got = net.clean_child_env(extra_remove=("path",))
+        self.assertNotIn("custom_api_token", got)
+        self.assertNotIn("PATH", got)
+
     def test_kill_process_tree_stops_child(self):
         process = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -201,11 +208,68 @@ class NetTests(unittest.TestCase):
                 process.kill()
                 process.wait()
 
+    def test_kill_process_tree_uses_taskkill_on_windows(self):
+        process = mock.Mock()
+        process.pid = 4321
+        process.poll.return_value = None
+        with mock.patch.object(net.os, "name", "nt"), mock.patch.object(
+            net.subprocess, "run"
+        ) as run:
+            net.kill_process_tree(process)
+        run.assert_called_once()
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["taskkill", "/PID", "4321", "/T", "/F"])
+        self.assertFalse(kwargs["check"])
+        process.kill.assert_called_once()
+
+    def test_kill_process_tree_falls_back_when_taskkill_fails(self):
+        process = mock.Mock()
+        process.pid = 4321
+        process.poll.return_value = None
+        with mock.patch.object(net.os, "name", "nt"), mock.patch.object(
+            net.subprocess, "run", side_effect=OSError("taskkill missing")
+        ):
+            net.kill_process_tree(process)
+        process.kill.assert_called_once()
+
 
 class ProviderTests(unittest.TestCase):
     def test_render_command_rejects_unmatched_quote(self):
         with self.assertRaises(providers.ProviderError):
             providers.render_command('python "script.py', {"geoid": "1"})
+        with self.assertRaises(providers.ProviderError):
+            providers.render_command('python "script.py', {"geoid": "1"}, windows=True)
+
+    def test_render_command_parses_posix_quotes(self):
+        got = providers.render_command(
+            'python "crime lookup.py" --geoid {geoid}', {"geoid": "1"}, windows=False
+        )
+        self.assertEqual(got, ["python", "crime lookup.py", "--geoid", "1"])
+
+    def test_render_command_parses_windows_quotes(self):
+        template = (
+            '"C:\\Program Files\\Python312\\python.exe" '
+            '"C:\\tools\\crime lookup.py" --geoid {geoid} --prompt="city {name}"'
+        )
+        got = providers.render_command(
+            template, {"geoid": "13001", "name": "Savannah"}, windows=True
+        )
+        self.assertEqual(
+            got,
+            [
+                "C:\\Program Files\\Python312\\python.exe",
+                "C:\\tools\\crime lookup.py",
+                "--geoid",
+                "13001",
+                "--prompt=city Savannah",
+            ],
+        )
+
+    def test_render_command_parses_windows_escaped_quote(self):
+        got = providers.render_command(
+            'tool.exe --quote="say \\"hi\\"" {geoid}', {"geoid": "1"}, windows=True
+        )
+        self.assertEqual(got, ["tool.exe", '--quote=say "hi"', "1"])
 
     def test_run_command_removes_keys_from_child_environment(self):
         script = "import os; print(os.environ.get('CENSUS_API_KEY', 'missing'))"

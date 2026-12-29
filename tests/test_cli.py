@@ -495,14 +495,17 @@ class CliTests(unittest.TestCase):
                 ],
                 ("county_fips",),
             )
+            conn.close()
             out_all = Path(d) / "all.csv"
             out_filtered = Path(d) / "filtered.csv"
             args = ["rank", "--states", "PA", "--min-pop", "0", "--wage", "20", "--db", str(db)]
             with contextlib.redirect_stdout(io.StringIO()):
                 cli.main(args + ["--out", str(out_all)])
                 cli.main(args + ["--out", str(out_filtered), "--exclude-zero-rent"])
-            all_rows = list(csv.DictReader(out_all.open()))
-            filtered_rows = list(csv.DictReader(out_filtered.open()))
+            with out_all.open(newline="", encoding="utf-8") as handle:
+                all_rows = list(csv.DictReader(handle))
+            with out_filtered.open(newline="", encoding="utf-8") as handle:
+                filtered_rows = list(csv.DictReader(handle))
             self.assertEqual(len(all_rows), 2)
             self.assertEqual([row["name"] for row in filtered_rows], ["Under cap town"])
             over = [row for row in all_rows if row["name"] == "Over cap town"][0]
@@ -544,6 +547,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM county_cbsa").fetchone()[0], 0)
             self.assertEqual(store.last_fetch(conn, "hud", "PA"), "2026-12-27")
             self.assertEqual(store.last_fetch(conn, "rpp_parts", "us"), "2026-12-27")
+            conn.close()
 
     def test_extra_sources_missing_hud_key_still_writes_other_sources(self):
         import tempfile
@@ -565,6 +569,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM fmr").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM county_cbsa").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM rpp_parts").fetchone()[0], 1)
+            conn.close()
 
     def test_access_command_writes_rows(self):
         import tempfile
@@ -716,6 +721,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(row["url"], "https://z/750")
             self.assertEqual(row["fetched_at"], date.today().isoformat())
             self.assertEqual(store.last_fetch(conn, "zillow", "PA"), date.today().isoformat())
+            conn.close()
 
     def test_rent_command_skips_recent_and_refresh_fetches(self):
         import tempfile
@@ -778,6 +784,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 1)
             conn = store.connect(db)
             self.assertEqual(conn.execute("SELECT rent_1br FROM zillow_rent").fetchone()[0], 950.0)
+            conn.close()
 
     def test_rent_command_continues_on_actor_failure_and_writes_empty_row(self):
         import io
@@ -814,6 +821,7 @@ class CliTests(unittest.TestCase):
             row = dict(conn.execute("SELECT * FROM zillow_rent WHERE geoid = '2'").fetchone())
             self.assertIsNone(row["rent_1br"])
             self.assertEqual(row["listings_1br"], 0)
+            conn.close()
 
     def test_rent_command_missing_key_exits_one(self):
         import tempfile
@@ -1085,6 +1093,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(
                 store.last_fetch(conn, "crime_web", "PA"), date.today().isoformat()
             )
+            conn.close()
 
     def test_verify_crime_skips_recent_and_refresh_refetches(self):
         import io
@@ -1189,6 +1198,7 @@ class CliTests(unittest.TestCase):
                 ).fetchone()[0],
                 950.0,
             )
+            conn.close()
 
     def test_verify_crime_warns_on_failure_and_continues(self):
         import io
@@ -1243,6 +1253,7 @@ class CliTests(unittest.TestCase):
             row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '2'").fetchone())
             self.assertEqual(row["rate_per_100k"], 300.0)
             self.assertEqual(row["property_rate_per_100k"], 800.0)
+            conn.close()
 
     def test_verify_crime_missing_pi_exits_one(self):
         import tempfile
@@ -2120,8 +2131,10 @@ class CliConfigAndProviderTests(unittest.TestCase):
                 code_off = cli.main(args + ["--out", str(out_off), "--config", str(config_path)])
             self.assertEqual(code_all, 0)
             self.assertEqual(code_off, 0)
-            base = list(csv.DictReader(out_all.open()))[0]
-            got = list(csv.DictReader(out_off.open()))[0]
+            with out_all.open(newline="", encoding="utf-8") as handle:
+                base = list(csv.DictReader(handle))[0]
+            with out_off.open(newline="", encoding="utf-8") as handle:
+                got = list(csv.DictReader(handle))[0]
             self.assertEqual(float(base["walkability_score"]), 0.0)
             self.assertEqual(float(base["well_roundedness_score"]), 0.0)
             self.assertGreater(float(got["well_roundedness_score"]), 0.0)
@@ -2242,7 +2255,7 @@ class CliConfigAndProviderTests(unittest.TestCase):
                 "'violent_source_name': sys.argv[2]}))\n",
                 encoding="utf-8",
             )
-            command = f"{sys.executable} {script} 250 {{geoid}}"
+            command = f'"{sys.executable}" "{script}" 250 {{geoid}}'
             out = io.StringIO()
             with redirect_stdout(out):
                 code = cli.main(

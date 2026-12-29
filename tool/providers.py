@@ -20,11 +20,71 @@ class ProviderError(RuntimeError):
     pass
 
 
-def render_command(template: str | list[str], context: dict[str, object]) -> list[str]:
+def _split_windows_command_line(template: str) -> list[str]:
+    """Split a command line with the Windows quoting rules."""
+    tokens: list[str] = []
+    current: list[str] = []
+    in_token = False
+    in_quotes = False
+    index = 0
+    length = len(template)
+    while index < length:
+        char = template[index]
+        if char == "\\":
+            count = 0
+            while index < length and template[index] == "\\":
+                count += 1
+                index += 1
+            if index < length and template[index] == '"':
+                current.append("\\" * (count // 2))
+                if count % 2:
+                    current.append('"')
+                else:
+                    in_quotes = not in_quotes
+                in_token = True
+                index += 1
+            else:
+                current.append("\\" * count)
+                in_token = True
+            continue
+        if char == '"':
+            if in_quotes and index + 1 < length and template[index + 1] == '"':
+                current.append('"')
+                in_token = True
+                index += 2
+                continue
+            in_quotes = not in_quotes
+            in_token = True
+            index += 1
+            continue
+        if char in " \t" and not in_quotes:
+            if in_token:
+                tokens.append("".join(current))
+                current = []
+                in_token = False
+            index += 1
+            continue
+        current.append(char)
+        in_token = True
+        index += 1
+    if in_quotes:
+        raise ValueError("unmatched quote")
+    if in_token:
+        tokens.append("".join(current))
+    return tokens
+
+
+def render_command(
+    template: str | list[str], context: dict[str, object], *, windows: bool | None = None
+) -> list[str]:
     """Fill placeholders in a command template. The command never runs through a shell."""
     if isinstance(template, str):
+        use_windows = (os.name == "nt") if windows is None else windows
         try:
-            tokens = shlex.split(template, posix=(os.name != "nt"))
+            if use_windows:
+                tokens = _split_windows_command_line(template)
+            else:
+                tokens = shlex.split(template)
         except ValueError:
             raise ProviderError("command template has an unmatched quote") from None
     else:

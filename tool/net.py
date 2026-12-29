@@ -5,6 +5,7 @@ import os
 import random
 import re
 import signal
+import subprocess
 import time
 import urllib.parse
 
@@ -192,12 +193,17 @@ def clean_url(value, limit: int = MAX_URL_LENGTH) -> str | None:
     return raw
 
 
+def _is_sensitive_env_name(name: str) -> bool:
+    upper = name.upper()
+    return upper in SENSITIVE_ENV_VARS or upper.endswith(SENSITIVE_ENV_SUFFIXES)
+
+
 def sensitive_values() -> list[str]:
     values = []
     for name, value in os.environ.items():
         if not value or len(value) < 4:
             continue
-        if name in SENSITIVE_ENV_VARS or name.endswith(SENSITIVE_ENV_SUFFIXES):
+        if _is_sensitive_env_name(name):
             values.append(value)
     return values
 
@@ -219,23 +225,35 @@ def scrub_secrets(text, secrets=()) -> str:
 
 def clean_child_env(extra_remove=()) -> dict[str, str]:
     """Return a copy of the environment without API key and secret variables."""
-    remove = set(SENSITIVE_ENV_VARS) | set(extra_remove)
+    remove = {str(name).upper() for name in extra_remove}
     env = {}
     for name, value in os.environ.items():
-        if name in remove or name.endswith(SENSITIVE_ENV_SUFFIXES):
+        if _is_sensitive_env_name(name) or name.upper() in remove:
             continue
         env[name] = value
     return env
 
 
 def kill_process_tree(process) -> None:
-    """Kill a subprocess and its process group on POSIX. Guard against an already exited process."""
+    """Kill a subprocess group on POSIX or a process tree on Windows. Guard against an exited process."""
     if process is None:
         return
     if os.name == "posix":
         try:
             os.killpg(os.getpgid(process.pid), signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
+            pass
+    elif os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
             pass
     try:
         if process.poll() is None:

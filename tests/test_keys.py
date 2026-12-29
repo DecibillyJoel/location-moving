@@ -77,6 +77,7 @@ class KeyTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"BEA_API_KEY": "from-env"}, clear=True):
                 self.assertEqual(require_key("BEA_API_KEY", path=p), "from-env")
 
+    @unittest.skipIf(os.name != "posix", "permission bits apply only on POSIX")
     def test_permission_warning_prints_once(self):
         import io
         from contextlib import redirect_stderr

@@ -58,7 +58,7 @@ provider = "file"
 # A relative path resolves from the config file directory.
 file = "data/crime_lookup.json"
 # Example command template. Placeholders: {geoid} {name} {state} {year}
-# {fbi_violent} {fbi_property} {prompt}. Use a list to skip the shell.
-# command = ["python3", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
+# {fbi_violent} {fbi_property} {prompt}. Use a list to avoid command line quoting.
+# command = ["python", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
 # timeout = 180
 # pi_path = "pi"

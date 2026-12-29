@@ -57,6 +57,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(rows[0]["nat_walk_ind"], 16.3)
             self.assertEqual(rows[0]["violent_rate"], 100.0)
             self.assertEqual(rows[0]["crime_scope"], "city")
+            conn.close()
 
     def test_log_fetch_roundtrip(self):
         with tempfile.TemporaryDirectory() as d:
@@ -64,12 +65,14 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(store.last_fetch(conn, "census", "GA"))
             store.log_fetch(conn, "census", "GA", "2026-12-27")
             self.assertEqual(store.last_fetch(conn, "census", "GA"), "2026-12-27")
+            conn.close()
 
     def test_upsert_rejects_unknown_table(self):
         with tempfile.TemporaryDirectory() as d:
             conn = store.connect(Path(d) / "t.sqlite")
             with self.assertRaises(ValueError):
                 store.upsert(conn, "secrets", [{"a": 1}], ("a",))
+            conn.close()
 
     def test_amenities_join_and_data_table(self):
         with tempfile.TemporaryDirectory() as d:
@@ -117,6 +120,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(row["essentials"], 2)
             self.assertAlmostEqual(row["grocery_walk_m"], 300.0)
             self.assertIsNone(row["pharmacy_walk_m"])
+            conn.close()
 
     def test_connect_migrates_old_walkability_table(self):
         with tempfile.TemporaryDirectory() as d:
@@ -136,6 +140,7 @@ class StoreTests(unittest.TestCase):
             row = conn.execute("SELECT * FROM walkability WHERE geoid = '1'").fetchone()
             self.assertAlmostEqual(row["nat_walk_ind"], 12.0)
             self.assertIsNone(row["transit_freq"])
+            conn.close()
 
     def test_places_attach_fmr_and_cost_levels(self):
         with tempfile.TemporaryDirectory() as d:
@@ -183,6 +188,7 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(rows["4"]["fmr_1br"])
             self.assertIsNone(rows["4"]["cost_index"])
             self.assertEqual(rows["5"]["cost_level"], "portion")
+            conn.close()
 
     def test_places_use_state_row_when_no_portion(self):
         with tempfile.TemporaryDirectory() as d:
@@ -193,6 +199,7 @@ class StoreTests(unittest.TestCase):
             row = dict(store.places(conn, ["GA"])[0])
             self.assertEqual(row["cost_level"], "state")
             self.assertAlmostEqual(row["cost_index"], 99.6667, places=3)
+            conn.close()
 
     def test_places_attach_internet_values(self):
         with tempfile.TemporaryDirectory() as d:
@@ -229,6 +236,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(rows["1"]["tests"], 400)
             self.assertIsNone(rows["2"]["wired_share"])
             self.assertIsNone(rows["2"]["tests"])
+            conn.close()
 
     def test_places_attach_zillow_rent(self):
         with tempfile.TemporaryDirectory() as d:
@@ -263,6 +271,7 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(rows["1"]["zillow_fetched_at"], "2026-12-28")
             self.assertIsNone(rows["2"]["zillow_rent_1br"])
             self.assertIsNone(rows["2"]["zillow_fetched_at"])
+            conn.close()
 
     def test_connect_migrates_crime_quality_columns_and_crime_web(self):
         import sqlite3
@@ -391,6 +400,7 @@ class StoreTests(unittest.TestCase):
             self.assertIsNone(other["crime_months_reported"])
             self.assertIsNone(other["crime_web_rate"])
             self.assertIsNone(other["crime_web_fetched_at"])
+            conn.close()
 
     def test_connect_migrates_property_crime_and_web_columns(self):
         with tempfile.TemporaryDirectory() as d:
@@ -472,16 +482,29 @@ class StoreTests(unittest.TestCase):
             with self.assertRaises(store.DatabaseError):
                 store.connect(Path(d) / "missing.sqlite", read_only=True)
 
+    def test_read_only_connect_accepts_spaces_and_hash_in_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "place data #1" / "places.sqlite"
+            conn = store.connect(path)
+            conn.close()
+            conn = store.connect(path, read_only=True)
+            try:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM places").fetchone()[0], 0)
+            finally:
+                conn.close()
+
     def test_places_empty_state_list_returns_empty(self):
         with tempfile.TemporaryDirectory() as d:
             conn = store.connect(Path(d) / "t.sqlite")
             self.assertEqual(store.places(conn, []), [])
+            conn.close()
 
     def test_upsert_rejects_unknown_column(self):
         with tempfile.TemporaryDirectory() as d:
             conn = store.connect(Path(d) / "t.sqlite")
             with self.assertRaises(ValueError):
                 store.upsert(conn, "places", [{"geoid": "1", "bogus": 2}], ("geoid",))
+            conn.close()
 
     def test_key_only_upsert_keeps_existing_row(self):
         with tempfile.TemporaryDirectory() as d:
@@ -489,6 +512,7 @@ class StoreTests(unittest.TestCase):
             store.upsert(conn, "places", [{"geoid": "1", "name": "Old"}], ("geoid",))
             store.upsert(conn, "places", [{"geoid": "1"}], ("geoid",))
             self.assertEqual(conn.execute("SELECT name FROM places").fetchone()[0], "Old")
+            conn.close()
 
     def test_transaction_rolls_back_on_error(self):
         with tempfile.TemporaryDirectory() as d:
@@ -498,3 +522,4 @@ class StoreTests(unittest.TestCase):
                     store.log_fetch(conn, "census", "PA", "2026-12-27", commit=False)
                     raise RuntimeError("boom")
             self.assertIsNone(store.last_fetch(conn, "census", "PA"))
+            conn.close()
