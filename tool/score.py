@@ -14,7 +14,6 @@ DEFAULT_WEIGHTS = {
     "amenities": 0.0125,
     "demographics": 0.0125,
     "walkability": 0.0125,
-    "coast": 0.0,
 }
 AMENITY_TARGETS = {
     "coffee": 5,
@@ -135,10 +134,6 @@ def rent_score(rent: float, rent_cap: float, zero_rent: float | None = None) -> 
     return clamp(100 * (zero_rent - rent) / (zero_rent - rent_cap))
 
 
-def coast_score(distance_km: float) -> float:
-    return clamp(100 * (1 - distance_km / 1000))
-
-
 def cost_of_living_score(index: float) -> float:
     """Return 100 at an index of 80 or less and 0 at 200 or more."""
     return clamp(100 * (200 - index) / 120)
@@ -224,13 +219,14 @@ def well_roundedness_score(
 
 def total_score(scores: dict[str, float], weights: dict[str, float] | None = None) -> float:
     weights = weights or DEFAULT_WEIGHTS
-    return sum(scores[k] * weights[k] for k in weights)
+    return sum((scores.get(key) or 0.0) * weight for key, weight in weights.items() if weight > 0)
 
 
 def available_total(scores: dict[str, float | None], weights: dict[str, float] | None = None) -> float:
-    """Weighted sum over the metrics. A missing value counts as 0."""
+    """Weighted sum over the active metrics. A missing value counts as 0."""
     weights = weights or DEFAULT_WEIGHTS
     return sum(
-        (scores.get(key) if scores.get(key) is not None else 0.0) * weights[key]
-        for key in weights
+        (scores.get(key) if scores.get(key) is not None else 0.0) * weight
+        for key, weight in weights.items()
+        if weight > 0
     )

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from tool.coast import haversine_km
+from tool.geo import haversine_km
 
 CDE = "https://api.usa.gov/crime/fbi/cde"
 CITY_TYPES = {"City", "Town", "Borough", "Township", "Village"}

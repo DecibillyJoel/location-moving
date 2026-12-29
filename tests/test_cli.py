@@ -412,13 +412,13 @@ class CliTests(unittest.TestCase):
         self.assertTrue(rows[0]["partial"])
         self.assertIsNone(rows[0]["crime_score"])
 
-    def test_rank_ignores_missing_zero_weight_coast(self):
+    def test_rank_has_no_coast_columns(self):
         from tool.cli import build_rank_rows
 
-        place = dict(PITTSBURGH, geoid="2", name="No Point town, Georgia", lat=None, lon=None)
-        rows = build_rank_rows([place], wage=18, hours=40, rent_share=0.30)
-        self.assertFalse(rows[0]["partial"])
-        self.assertIsNone(rows[0]["coast_score"])
+        rows = build_rank_rows([PITTSBURGH], wage=18, hours=40, rent_share=0.30)
+        self.assertNotIn("coast_km", rows[0])
+        self.assertNotIn("coast_score", rows[0])
+        self.assertFalse(any("coast" in column for column in COLUMNS))
 
     def test_format_table_aligns_columns(self):
         out = format_table([{"name": "A", "total_score": 50.0}], ["name", "total_score"])

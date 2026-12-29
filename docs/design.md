@@ -2,7 +2,7 @@
 
 ## Intent
 
-The tool ranks US places for one renter. The renter wants low rent, high walkability, low violent crime, and a spot near the east coast. Georgia and Pennsylvania come first. Every rank must show the numbers and their sources.
+The tool ranks US places for one renter. The renter wants low rent, high walkability, and low crime. Every rank must show the numbers and their sources.
 
 Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
@@ -10,7 +10,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 - Fetch free public sources and cache them in one SQLite file.
 - Filter by a rent cap and a population floor.
-- Score and rank the rest on walkability, amenities, commutability, cost of living, internet, violent crime, property crime, rent, and coast distance.
+- Score and rank the rest on walkability, amenities, commutability, cost of living, internet, violent crime, property crime, rent, demographics, and well-roundedness.
 - Show the raw value, source, and data year for one place.
 
 ## Non-goals
@@ -40,8 +40,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
 - Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.0125.
-- Weights: well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125, coast 0.00.
-- Well-roundedness is the lowest score among the metrics with a weight above zero. A missing metric counts as 0. It does not include coast.
+- Weights: well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125.
+- Well-roundedness is the lowest score among the metrics with a weight above zero. A missing metric counts as 0.
 
 ## Approaches
 
@@ -77,7 +77,6 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
   3. State Police agency (type State Police) for the place's county. Scope is `state_police`. This covers Pennsylvania municipalities without a local police department.
   4. No agency. Scope is `none`.
 - No nearest-city fallback. A nearby city's rate is not this place's rate.
-- Coast distance: the minimum great-circle distance from the place centroid to a fixed list of east-coast and Gulf reference points in `tool/coast.py`.
 - Internet tile match: the tool takes each zoom-16 tile whose center is within 2 km of the place centroid. It weights each tile value by the tile `tests` count. A place with no tile in 2 km has no Ookla value.
 - Zillow search name: take the part of the place name before the comma. Drop a trailing legal suffix (`city`, `town`, `borough`, `township`, `village`, `municipality`, `CDP`). Add the state code. Example: `Dormont borough, Pennsylvania` becomes `Dormont, PA`.
 - Rent value order: Zillow 1-bedroom rent when present, then HUD 1-bedroom county Fair Market Rent. The `rent_source` column records `zillow` or `fmr`.
@@ -104,12 +103,11 @@ Each metric gives a score from 0 to 100. Higher is better.
   - Fast share: `100 * fast_share`.
   - Latency: `clamp(100 * (80 - ms) / 60)`. 20 ms or less gives 100. 80 ms or more gives 0.
   - Test volume: `clamp(100 * log10(1 + tests) / log10(1001))`. 1000 tests gives 100.
-- Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
 - Demographics: the equal-weight mean of the present age and population density parts. Each part ramps linearly between its limits.
   - Age: `clamp(100 * (age - 25) / 8)` below 33, 100 from 33 to 40, and `clamp(100 * (50 - age) / 10)` above 40. An age of 25 or less, or 50 or more, gives 0.
   - Density: people per square mile of land, `population / land_area_sqmi`. `clamp(100 * (density - 3000) / 3000)` below 6000, 100 from 6000 to 15000, and `clamp(100 * (22000 - density) / 7000)` above 15000. A density of 3000 or less, or 22000 or more, gives 0. A missing or zero land area gives no density part.
-- Well-roundedness: the lowest score among the metrics with a weight above zero. A missing metric counts as 0. Coast does not count because its weight is zero.
-- Total: weighted sum. Defaults are well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125, coast 0.00.
+- Well-roundedness: the lowest score among the metrics with a weight above zero. A missing metric counts as 0.
+- Total: weighted sum. Defaults are well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125.
 - The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
 - A place with a missing metric stays in the ranking. A missing metric counts as 0 in the total and in well-roundedness. A place with no metric value at all is dropped. The row is marked `partial` when a weighted metric is missing. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.

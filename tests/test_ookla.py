@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tool.coast import haversine_km
+from tool.geo import haversine_km
 from tool.sources import ookla
 
 

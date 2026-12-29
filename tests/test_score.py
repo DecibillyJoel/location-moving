@@ -31,12 +31,6 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.rent_score(1560, 936), 0.0)
         self.assertAlmostEqual(score.rent_score(1872, 936), 0.0)
 
-    def test_coast_score(self):
-        self.assertAlmostEqual(score.coast_score(0), 100.0)
-        self.assertAlmostEqual(score.coast_score(500), 50.0)
-        self.assertAlmostEqual(score.coast_score(1000), 0.0)
-        self.assertAlmostEqual(score.coast_score(4000), 0.0)
-
     def test_total_score_is_weighted_sum(self):
         w = score.DEFAULT_WEIGHTS
         got = score.total_score(
@@ -50,14 +44,12 @@ class ScoreTests(unittest.TestCase):
                 "rent": 50,
                 "internet": 0,
                 "demographics": 0,
-                "coast": 100,
                 "well_roundedness": 20,
             }
         )
         expected = (
             100 * w["walkability"]
             + 50 * w["rent"]
-            + 100 * w["coast"]
             + 20 * w["well_roundedness"]
         )
         self.assertAlmostEqual(got, expected)
@@ -67,8 +59,8 @@ class ScoreTests(unittest.TestCase):
 
     def test_available_total_treats_missing_as_zero(self):
         w = score.DEFAULT_WEIGHTS
-        got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        expected = 100 * w["walkability"] + 50 * w["rent"] + 100 * w["coast"]
+        got = score.available_total({"walkability": 100, "crime": None, "rent": 50})
+        expected = 100 * w["walkability"] + 50 * w["rent"]
         self.assertAlmostEqual(got, expected)
 
     def test_default_weights(self):
@@ -85,7 +77,6 @@ class ScoreTests(unittest.TestCase):
                 "rent": 0.20,
                 "internet": 0.0125,
                 "demographics": 0.0125,
-                "coast": 0.0,
             },
         )
 
@@ -98,7 +89,6 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(score.DEFAULT_WEIGHTS["property_crime"], 0.10)
         self.assertEqual(score.DEFAULT_WEIGHTS["commutability"], 0.05)
         self.assertEqual(score.DEFAULT_WEIGHTS["demographics"], 0.0125)
-        self.assertEqual(score.DEFAULT_WEIGHTS["coast"], 0.0)
 
     def test_well_roundedness_is_lowest_weighted_score(self):
         scores = {
@@ -111,7 +101,6 @@ class ScoreTests(unittest.TestCase):
             "rent": 65,
             "internet": 90,
             "demographics": 60,
-            "coast": 10,
             "well_roundedness": 99,
         }
         self.assertAlmostEqual(score.well_roundedness_score(scores), 30.0)
@@ -119,9 +108,6 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.well_roundedness_score(scores), 25.0)
         scores["crime"] = None
         self.assertAlmostEqual(score.well_roundedness_score(scores), 0.0)
-        self.assertAlmostEqual(
-            score.well_roundedness_score({"coast": 10, "crime": None}), 0.0
-        )
 
     def test_internet_score_all_parts_max(self):
         self.assertAlmostEqual(score.internet_score(1.0, 1.0, 20.0, 1000), 100.0)

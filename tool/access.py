@@ -4,7 +4,7 @@ from __future__ import annotations
 import heapq
 import math
 
-from tool import coast
+from tool.geo import haversine_km
 
 WALK_HIGHWAYS = frozenset(
     {
@@ -143,7 +143,7 @@ class Graph:
             for cell in cells:
                 for node_id in self._grid.get(cell, ()):
                     node_lat, node_lon = self.coords[node_id]
-                    meters = coast.haversine_km(lat, lon, node_lat, node_lon) * 1000
+                    meters = haversine_km(lat, lon, node_lat, node_lon) * 1000
                     if meters <= limit_m and (best is None or meters < best[1]):
                         best = (node_id, meters)
         return best
@@ -162,7 +162,7 @@ def build_graph(ways: list[dict]) -> Graph:
             if first == second:
                 continue
             (lat1, lon1), (lat2, lon2) = way_coords[i], way_coords[i + 1]
-            meters = coast.haversine_km(lat1, lon1, lat2, lon2) * 1000
+            meters = haversine_km(lat1, lon1, lat2, lon2) * 1000
             adj.setdefault(first, []).append((second, meters))
             adj.setdefault(second, []).append((first, meters))
     return Graph(adj, coords)

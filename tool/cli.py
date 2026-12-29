@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from tool import coast, keys, report, score, store
+from tool import keys, report, score, store
 from tool.sources import (
     bea,
     cbsa,
@@ -137,10 +137,8 @@ def _sub_scores(
     rent = _rent_value(record)[0]
     rate = _crime_value(record)[0]
     prop_rate = _property_crime_value(record)[0]
-    lat, lon = record.get("lat"), record.get("lon")
     cost_index = record.get("cost_index")
     cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
-    km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
     has_access = record.get("coffee") is not None
     amenities = score.amenity_score(record) if has_access else None
     commutability = (
@@ -175,7 +173,6 @@ def _sub_scores(
             score.property_crime_score(prop_rate) if prop_rate is not None else None
         ),
         "rent": score.rent_score(rent, rent_cap, zero_rent) if rent is not None else None,
-        "coast": score.coast_score(km) if km is not None else None,
     }
     sub["well_roundedness"] = score.well_roundedness_score(sub, weights)
     return sub
@@ -192,8 +189,6 @@ def _rent_candidates(
         if (record.get("population") or 0) < min_pop:
             continue
         sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS, zero_rent)
-        if all(value is None for key, value in sub.items() if key != "well_roundedness"):
-            continue
         ranked.append((round(score.available_total(sub), 2), record))
     ranked.sort(key=lambda item: item[0], reverse=True)
     return [record for _, record in ranked[:top]]
@@ -215,10 +210,8 @@ def build_rank_rows(
         walk = record.get("nat_walk_ind")
         rate = record.get("violent_rate")
         rent_source = _rent_value(record)[1]
-        lat, lon = record.get("lat"), record.get("lon")
         cost_index = record.get("cost_index")
         cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
-        km = coast.coast_distance_km(lat, lon) if lat is not None and lon is not None else None
         has_access = record.get("coffee") is not None
         amenities = score.amenity_score(record) if has_access else None
         commutability = (
@@ -267,7 +260,6 @@ def build_rank_rows(
                 "nat_walk_ind": walk,
                 "violent_rate": rate,
                 "crime_scope": record.get("crime_scope"),
-                "coast_km": round(km, 1) if km is not None else None,
                 "cost_index": cost_index,
                 "cost_level": record.get("cost_level"),
                 "wired_share": record.get("wired_share"),
@@ -317,7 +309,6 @@ def build_rank_rows(
                 "property_crime_web_url": record.get("property_web_url"),
                 "property_crime_flag": _property_crime_flag(record),
                 "rent_score": round(sub["rent"], 1) if sub["rent"] is not None else None,
-                "coast_score": round(sub["coast"], 1) if sub["coast"] is not None else None,
                 "well_roundedness_score": (
                     round(sub["well_roundedness"], 1) if sub["well_roundedness"] is not None else None
                 ),
@@ -953,8 +944,6 @@ def cmd_show(args) -> int:
             f"fetched={_raw(row['crime_web_fetched_at'])}"
         )
         print(f"  property crime web URL: {_raw(row['property_web_url'])}")
-        if row["lat"] is not None:
-            print(f"  coast distance: {coast.coast_distance_km(row['lat'], row['lon']):.0f} km")
         name = STATE_NAMES.get(row["state"])
         rpp = store.state_rpp(conn, name) if name else None
         if rpp:

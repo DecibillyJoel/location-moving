@@ -9,7 +9,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import requests
 
-from tool.coast import haversine_km
+from tool.geo import haversine_km
 
 BASE_URL = (
     "https://ookla-open-data.s3.amazonaws.com/parquet/performance/type=fixed/"
