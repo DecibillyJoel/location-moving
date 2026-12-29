@@ -146,7 +146,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - No automatic check reads the source PDF. The rate is a claim with a citation.
 - A web search can return a county rate or a state police rate for a city. The `scope` field records this.
 - The web lookup covers the top 100 ranked places only. Other places use the FBI CDE rate.
-- The web lookup needs `pi`, the configured model, and the pi-web-access tools. It writes no session file. The model provider and web search provider receive the prompt and the place name.
+- The optional `pi` provider needs `pi`, the configured model, and the pi-web-access tools. It writes no session file. The model provider and web search provider receive the prompt and the place name.
 - Web pages are untrusted data. The pi subprocess has no file or shell tools.
 - A `crime_web` row with status `no_data` is skipped for the max age, like a row with status `ok`.
 
