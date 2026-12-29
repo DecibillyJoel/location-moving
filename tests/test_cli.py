@@ -2355,6 +2355,23 @@ class CliHardeningTests(unittest.TestCase):
             ("geoid",),
         )
 
+    def test_min_pop_default_is_zero_for_all_commands(self):
+        from unittest import mock
+        from tool import cli
+
+        cases = [
+            ("cmd_fetch", ["fetch", "--states", "PA"]),
+            ("cmd_rank", ["rank", "--states", "PA"]),
+            ("cmd_rent", ["rent", "--states", "PA"]),
+            ("cmd_verify_crime", ["verify-crime", "--states", "PA"]),
+        ]
+        for attr, argv in cases:
+            with self.subTest(command=argv[0]):
+                with mock.patch.object(cli, attr, return_value=0) as func:
+                    code = cli.main(argv)
+                self.assertEqual(code, 0)
+                self.assertEqual(func.call_args.args[0].min_pop, 0)
+
     def test_validation_errors_exit_two(self):
         import contextlib
         import io

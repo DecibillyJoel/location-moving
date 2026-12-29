@@ -113,7 +113,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 ## Limits
 
 - A place centroid is one point. Large or odd-shaped places get one walkability value.
-- A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
+- A small-town crime rate is noisy. Use `--min-pop` to apply a population floor. The default is 0.
 - The property crime score is 100 at or below 750 per 100,000 and 0 at 1,650 per 100,000. The US average property crime rate is about 1,900 per 100,000, so many places score 0.
 - The `crime` table has one `year` column for both kinds. If one kind refreshes and the other fails, the old rate is labelled with the new year.
 - A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
