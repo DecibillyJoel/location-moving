@@ -2372,6 +2372,26 @@ class CliHardeningTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(func.call_args.args[0].min_pop, 0)
 
+    def test_states_default_when_option_omitted(self):
+        from unittest import mock
+        from tool import cli, states
+
+        cases = [
+            ("cmd_fetch", ["fetch"]),
+            ("cmd_internet", ["internet"]),
+            ("cmd_access", ["access"]),
+            ("cmd_rank", ["rank"]),
+            ("cmd_rent", ["rent"]),
+            ("cmd_verify_crime", ["verify-crime"]),
+            ("cmd_refresh_crime", ["refresh-crime"]),
+        ]
+        for attr, argv in cases:
+            with self.subTest(command=argv[0]):
+                with mock.patch.object(cli, attr, return_value=0) as func:
+                    code = cli.main(argv)
+                self.assertEqual(code, 0)
+                self.assertEqual(func.call_args.args[0].states, states.DEFAULT_STATES_TEXT)
+
     def test_validation_errors_exit_two(self):
         import contextlib
         import io

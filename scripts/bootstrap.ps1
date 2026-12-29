@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Python 3.11 or later is required."
 }
 
-& $Py -m pip install --disable-pip-version-check -r requirements.txt
+& $Py -m pip install --disable-pip-version-check --require-hashes -r requirements.txt
 if ($LASTEXITCODE -ne 0) {
     throw "dependency install failed with exit status $LASTEXITCODE"
 }

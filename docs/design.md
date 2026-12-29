@@ -4,7 +4,7 @@
 
 The tool ranks US places for relocation criteria. It targets low rent, high walkability, and low crime. Every rank must show the numbers and their sources.
 
-Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
+Supported states: all 50 US states and DC. The default state list is CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Goals
 

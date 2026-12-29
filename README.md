@@ -2,7 +2,7 @@
 
 Location Moving is a local command line tool. It fetches public US place data into one SQLite file. It scores each place on rent, crime, cost of living, internet, amenities, walkability, demographics, and well-roundedness. It writes a ranked shortlist as a table or a CSV file.
 
-Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
+Supported states: all 50 US states and DC.
 
 ## Requirements
 
@@ -45,7 +45,7 @@ Manual setup without the bootstrap script:
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.txt
 python -m pip install --no-deps -e .
 ```
 
@@ -144,7 +144,7 @@ The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It keep
 
 The `rent` command estimates the maximum Apify cost before it calls the actor. It makes one search for each unique place search name. It uses the same result for places that share a search name. Set `--max-cost` to a dollar amount to stop the run when the estimate is higher. The tool stops before it reads the key or calls the actor.
 
-The tool validates state codes and numeric options. A bad state code or a bad numeric value prints an error and exits with status 2. A missing key, a missing config file, or a database error exits with status 1. The supported states are CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, and VA. A state list accepts commas and repeated codes.
+The tool validates state codes and numeric options. A bad state code or a bad numeric value prints an error and exits with status 2. A missing key, a missing config file, or a database error exits with status 1. The supported states are all 50 US states and DC. When `--states` is omitted, the commands use CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, and VA. A state list accepts commas and repeated codes.
 
 The tool retries temporary HTTP statuses and transport errors a bounded number of times. It honors `Retry-After` and uses capped jitter between retries. It does not retry a permanent 4xx status. It removes keys and secret query values from error messages. It removes the tool's data-source key variables from child processes. It limits and cleans command output and lookup URLs.
 

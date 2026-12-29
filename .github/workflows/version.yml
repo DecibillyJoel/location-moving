@@ -200,7 +200,7 @@ jobs:
           PACKAGE_WORKFLOW: ${{ steps.config.outputs.packageWorkflow }}
           TAG: ${{ steps.plan.outputs.tag || steps.catchup.outputs.tag }}
         working-directory: repo
-        run: gh workflow run "$PACKAGE_WORKFLOW" -f "ref=${TAG}"
+        run: gh workflow run "$PACKAGE_WORKFLOW" --ref "$TAG"
 
       - name: Build
         if: >-
@@ -322,7 +322,7 @@ jobs:
           PACKAGE_WORKFLOW: ${{ steps.config.outputs.packageWorkflow }}
           TAG: ${{ steps.state.outputs.tag }}
         working-directory: repo
-        run: gh workflow run "$PACKAGE_WORKFLOW" -f "ref=${TAG}"
+        run: gh workflow run "$PACKAGE_WORKFLOW" --ref "$TAG"
 
       - name: Build
         if: steps.request.outputs.release == 'true' && contains(steps.state.outputs.actions, 'create-release')

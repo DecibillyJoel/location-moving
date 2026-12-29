@@ -58,6 +58,15 @@ class StateTests(unittest.TestCase):
     def test_parse_states_strips_uppercases_and_deduplicates(self):
         self.assertEqual(states.parse_states(" pa, DE,pa "), ["PA", "DE"])
 
+    def test_parse_states_accepts_all_states_and_dc(self):
+        self.assertEqual(states.parse_states("CA, NY, DC"), ["CA", "NY", "DC"])
+        self.assertEqual(states.parse_states(states.DEFAULT_STATES_TEXT), list(states.DEFAULT_STATE_CODES))
+
+    def test_state_meta_covers_all_states_and_dc(self):
+        self.assertEqual(len(states.STATE_META), 51)
+        self.assertEqual(states.STATE_META["DC"]["fips"], "11")
+        self.assertEqual(states.DEFAULT_STATE_CODES, ("CT", "DE", "GA", "MD", "NJ", "NC", "PA", "RI", "SC", "TN", "VA"))
+
     def test_parse_states_rejects_empty_and_unknown(self):
         with self.assertRaises(states.StateError):
             states.parse_states("")

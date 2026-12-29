@@ -26,7 +26,7 @@ if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) els
     exit 1
 fi
 
-"$PY" -m pip install --disable-pip-version-check -r requirements.txt
+"$PY" -m pip install --disable-pip-version-check --require-hashes -r requirements.txt
 "$PY" -m pip install --disable-pip-version-check --no-deps -e .
 
 echo "bootstrap complete"
