@@ -1322,7 +1322,8 @@ class CliTests(unittest.TestCase):
         )
         r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
         self.assertEqual(r["property_crime_source"], "web")
-        self.assertEqual(r["property_rate"], 900.0)
+        self.assertEqual(r["property_rate"], 500.0)
+        self.assertEqual(r["property_crime_web_rate"], 900.0)
         self.assertAlmostEqual(r["property_crime_score"], 83.3, places=1)
         self.assertEqual(r["property_crime_flag"], "ok")
         place = dict(PITTSBURGH, property_rate=500.0, property_months_reported=6,
@@ -2327,3 +2328,281 @@ class CliConfigAndProviderTests(unittest.TestCase):
                 )
             self.assertEqual(code, 1)
             self.assertIn("config file not found", err.getvalue())
+
+
+class CliHardeningTests(unittest.TestCase):
+    def _seed_place(self, conn, store, geoid="4219576", name="Dormont borough, Pennsylvania", state="PA", population=8000):
+        store.upsert(
+            conn,
+            "places",
+            [{
+                "geoid": geoid, "state": state, "name": name, "lat": 40.39, "lon": -80.03,
+                "population": population, "median_rent": 1106.0, "median_income": 60000.0, "acs_year": "2024",
+            }],
+            ("geoid",),
+        )
+
+    def test_validation_errors_exit_two(self):
+        import contextlib
+        import io
+        from tool import cli
+
+        cases = [
+            ["rank", "--states", "ZZ", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "PA", "--wage", "0", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "PA", "--wage", "nan", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "PA", "--hours", "0", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "PA", "--rent-share", "1", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "PA", "--min-pop", "-1", "--db", "/tmp/x.sqlite"],
+            ["rent", "--states", "PA", "--top", "-1", "--db", "/tmp/x.sqlite"],
+            ["rent", "--states", "PA", "--max-age", "-1", "--db", "/tmp/x.sqlite"],
+            ["rent", "--states", "PA", "--max-cost", "-1", "--db", "/tmp/x.sqlite"],
+            ["verify-crime", "--states", "PA", "--timeout", "0", "--db", "/tmp/x.sqlite"],
+            ["fetch", "--states", "PA,,DE", "--db", "/tmp/x.sqlite"],
+            ["rank", "--states", "", "--db", "/tmp/x.sqlite"],
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(args)
+                self.assertEqual(code, 2)
+                self.assertIn("error:", err.getvalue())
+
+    def test_rent_max_cost_stops_before_key_and_fetch(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            err = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", side_effect=AssertionError("no key")), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", side_effect=AssertionError("no call")
+            ), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = cli.main(
+                    ["rent", "--states", "PA", "--db", str(db), "--min-pop", "0", "--max-cost", "0.001"]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("exceeds --max-cost", err.getvalue())
+
+    def test_rent_deduplicates_same_search_name(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        items = [{"_type": "property", "bedrooms": 1, "price": {"value": 800}, "url": "https://z/800"}]
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store, geoid="1", name="Dormont borough, Pennsylvania")
+            self._seed_place(conn, store, geoid="2", name="Dormont city, Pennsylvania")
+            conn.close()
+            out = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", return_value=items
+            ) as fetch, contextlib.redirect_stdout(out):
+                code = cli.main(
+                    ["rent", "--states", "PA", "--db", str(db), "--min-pop", "0", "--dry-run"]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("plan: 2 places, skipped 0, max 8 results, estimate $0.0072", out.getvalue())
+            with mock.patch.object(cli.keys, "require_key", return_value="APIFYKEY"), mock.patch.object(
+                cli.zillow, "fetch_place_rentals", return_value=items
+            ) as fetch, contextlib.redirect_stdout(out):
+                code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertIn("zillow: fetched 2, failed 0, skipped 0, results 1, cost $0.0009", out.getvalue())
+            conn = store.connect(db)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM zillow_rent").fetchone()[0], 2)
+            conn.close()
+
+    def test_verify_crime_commits_each_place_before_others_finish(self):
+        import contextlib
+        import io
+        import tempfile
+        import threading
+        from contextlib import contextmanager
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        observed = {}
+        committed = threading.Event()
+
+        class FakeProvider:
+            mode = "command"
+
+            def lookup(self, geoid, *args, **kwargs):
+                result = {
+                    "violent_crimes": 8, "violent_population": 8000,
+                    "violent_rate_per_100k": 100.0, "violent_scope": "city",
+                    "violent_source_name": "PD", "violent_source_url": "https://x",
+                    "property_crimes": None, "property_population": None,
+                    "property_rate_per_100k": None, "property_scope": None,
+                    "property_source_name": None, "property_source_url": None,
+                    "notes": "", "status": "ok",
+                }
+                if geoid == "1":
+                    return result
+                committed.wait(3)
+                import sqlite3
+                conn = sqlite3.connect(str(db))
+                observed["rows"] = conn.execute(
+                    "SELECT COUNT(*) FROM crime_web WHERE geoid = '1'"
+                ).fetchone()[0]
+                conn.close()
+                return {**result, "status": "no_data", "violent_rate_per_100k": None}
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store, geoid="1", name="Dormont borough, Pennsylvania")
+            self._seed_place(conn, store, geoid="2", name="Swissvale borough, Pennsylvania")
+            conn.close()
+            original = store.transaction
+
+            @contextmanager
+            def tracked(connection):
+                with original(connection):
+                    yield connection
+                committed.set()
+
+            out = io.StringIO()
+            with mock.patch.object(cli.crime_web, "build_provider", return_value=FakeProvider()), mock.patch.object(
+                cli.store, "transaction", side_effect=tracked
+            ), contextlib.redirect_stdout(out):
+                code = cli.main(
+                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0", "--provider", "command"]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(observed.get("rows"), 1)
+            conn = store.connect(db)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM crime_web").fetchone()[0], 2)
+            conn.close()
+
+    def test_fetch_warns_when_geocoder_fails(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        places = [{"geoid": "1000100", "name": "Alpha city, Delaware", "population": 6000,
+                   "median_rent": 900.0, "median_income": 50000.0, "median_age": 35.0}]
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            out = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.census, "load_gazetteer", return_value={"1000100": (39.0, -75.5, 2.0)}
+            ), mock.patch.object(
+                cli.census, "fetch_places", return_value=places
+            ), mock.patch.object(
+                cli.crime, "fetch_agencies", return_value=[]
+            ), mock.patch.object(
+                cli.walkability, "fetch_state_block_groups", return_value=[]
+            ), mock.patch.object(
+                cli.county, "lookup_point", side_effect=RuntimeError("geocoder down")
+            ), mock.patch.object(
+                cli.bea, "fetch_state_rpp", return_value=[]
+            ), mock.patch.object(cli, "_fetch_extra_sources"), contextlib.redirect_stdout(out):
+                code = cli.main(["fetch", "--states", "DE", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            self.assertIn("warning: census geocoder failed for 1 places in DE", out.getvalue())
+            conn = store.connect(db)
+            self.assertEqual(store.last_fetch(conn, "census", "DE") is not None, True)
+            self.assertIsNone(store.last_fetch(conn, "walkability", "DE"))
+            self.assertIsNone(store.last_fetch(conn, "crime", "DE"))
+            conn.close()
+
+    def test_fetch_does_not_log_empty_sources(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            out = io.StringIO()
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(
+                cli.census, "load_gazetteer", return_value={}
+            ), mock.patch.object(
+                cli.census, "fetch_places", return_value=[]
+            ), mock.patch.object(
+                cli.walkability, "fetch_state_block_groups", return_value=[]
+            ), mock.patch.object(
+                cli.bea, "fetch_state_rpp", return_value=[]
+            ), mock.patch.object(cli, "_fetch_extra_sources"), contextlib.redirect_stdout(out):
+                code = cli.main(["fetch", "--states", "DE", "--db", str(db), "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            self.assertIsNone(store.last_fetch(conn, "census", "DE"))
+            self.assertIsNone(store.last_fetch(conn, "bea", "states"))
+            conn.close()
+
+    def test_extra_sources_scopes_bea_parts_to_requested_states(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, keys, store
+
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            with mock.patch.object(cli.keys, "require_key", side_effect=keys.MissingKeyError("no HUD")), mock.patch.object(
+                cli.cbsa, "fetch_counties", return_value=[]
+            ), mock.patch.object(
+                cli.bea, "fetch_rpp_parts", return_value=[]
+            ) as parts:
+                cli._fetch_extra_sources(conn, ["PA"], "BEAKEY", Path(d) / "x.xlsx", "2026-12-27")
+            parts.assert_called_once_with("BEAKEY", ["42"])
+            self.assertIsNone(store.last_fetch(conn, "rpp_parts", "us"))
+            conn.close()
+
+    def test_crime_row_preserves_population_when_property_lacks_it(self):
+        from tool.cli import _crime_row
+
+        existing = {"geoid": "1", "agency_population": 5000, "violent_rate": 10.0}
+        prop = {"violent_crimes": 40, "agency_population": None,
+                "violent_rate": 500.0, "months_reported": 12,
+                "participated_population": 5000}
+        agency = {"ori": "PA0260100", "agency_name": "Dormont Police",
+                  "agency_type": "Borough", "crime_scope": "city"}
+        row = _crime_row(existing, {"geoid": "1"}, agency, 2024, None, prop)
+        self.assertEqual(row["agency_population"], 5000)
+
+    def test_places_home_controls_default_database(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "data" / "places.sqlite"
+            conn = store.connect(db)
+            self._seed_place(conn, store)
+            conn.close()
+            with mock.patch.dict(os.environ, {"PLACES_HOME": d}, clear=False), contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(["rank", "--states", "PA", "--min-pop", "0"])
+            self.assertEqual(code, 0)
+            with tempfile.TemporaryDirectory() as empty:
+                err = io.StringIO()
+                with mock.patch.dict(os.environ, {"PLACES_HOME": empty}, clear=False), contextlib.redirect_stderr(err):
+                    code = cli.main(["rank", "--states", "PA", "--min-pop", "0"])
+                self.assertEqual(code, 1)
+                self.assertIn("database not found", err.getvalue())
