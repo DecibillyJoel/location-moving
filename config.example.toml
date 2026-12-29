@@ -62,3 +62,5 @@ file = "data/crime_lookup.json"
 # command = ["python", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
 # timeout = 180
 # pi_path = "pi"
+# The command and pi child processes keep your other environment variables.
+# They do not receive the tool's data-source key variables.

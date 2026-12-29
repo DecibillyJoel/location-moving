@@ -9,7 +9,13 @@ import threading
 from pathlib import Path
 
 from tool import net, paths
-from tool.providers import ProviderError, read_table, render_command, run_command
+from tool.providers import (
+    ProviderError,
+    read_table,
+    render_command,
+    resolve_executable,
+    run_command,
+)
 
 DEFAULT_LOOKUP_FILE = paths.default_crime_lookup()
 RESULT_ALIASES = {
@@ -272,13 +278,15 @@ class _Noise:
 def default_runner(
     command: list[str], timeout: int, max_turns: int = MAX_TURNS
 ) -> str:
-    cmd = _json_command(command)
+    cmd = resolve_executable(_json_command(command))
     try:
         process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
             start_new_session=(os.name == "posix"),
             env=net.clean_child_env(),

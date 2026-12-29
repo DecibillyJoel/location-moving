@@ -234,10 +234,7 @@ def fetch_offenses_many(
     if kind not in OFFENSE_CODES:
         raise ValueError(f"unknown offense kind: {kind}")
     if http is None:
-        with requests.Session() as session:
-            return _fetch_offenses_many(
-                agency_names, year, key, kind, session.get, workers, rounds
-            )
+        http = requests.get
     return _fetch_offenses_many(agency_names, year, key, kind, http, workers, rounds)
 
 

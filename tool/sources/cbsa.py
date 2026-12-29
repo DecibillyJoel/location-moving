@@ -85,6 +85,10 @@ def ensure_delineation(path: Path, http=None) -> Path:
         attempts=2,
         label="CBSA delineation download",
     )
+    try:
+        parse_delineation(response.content)
+    except (zipfile.BadZipFile, ET.ParseError, KeyError, IndexError, ValueError) as exc:
+        raise RuntimeError(f"CBSA delineation parse failed: {type(exc).__name__}: {exc}") from None
     files.atomic_write_bytes(path, response.content)
     return path
 

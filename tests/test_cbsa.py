@@ -84,6 +84,15 @@ class CbsaTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(len(cbsa.fetch_counties(Path(d) / "list1_2023.xlsx", http=http)), 2)
 
+    def test_ensure_delineation_does_not_cache_bad_download(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "list1_2023.xlsx"
+            with self.assertRaises(RuntimeError):
+                cbsa.ensure_delineation(
+                    path, http=lambda url, timeout=None: FakeResponse(b"not a zip")
+                )
+            self.assertFalse(path.exists())
+
 
 class CbsaErrorTests(unittest.TestCase):
     def test_fetch_counties_wraps_download_error(self):

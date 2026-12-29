@@ -54,7 +54,8 @@ python -m pip install --no-deps -e .
 - Some Windows systems do not have a `python3` command. Use `python` or `py` on Windows.
 - If PowerShell blocks `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process Bypass` in the same window.
 - Use the array form for the `command` crime provider. Windows command line quoting rules differ from POSIX shell quoting rules.
-- If a `.cmd` shim does not start, set the command to the full path of the script or executable.
+- The tool resolves a `.cmd` or `.bat` shim on `PATH` before it starts a `command` or `pi` provider.
+- A `command` template must have a non-empty program name.
 - `pyarrow 27.0.0` has no Windows ARM64 wheel. Use x64 Python, WSL, or the container on Windows ARM64.
 
 ## Optional: Container
@@ -83,8 +84,8 @@ Never commit `.env`. The repo ignores it.
 | Key | Used by | Required |
 | --- | --- | --- |
 | `CENSUS_API_KEY` | `fetch` | Yes |
-| `FBI_API_KEY` | `fetch`, `refresh-crime` | Yes |
-| `BEA_API_KEY` | `fetch` | Yes |
+| `FBI_API_KEY` | `fetch`, `refresh-crime` | Yes for `refresh-crime`. `fetch` skips FBI when it is absent. |
+| `BEA_API_KEY` | `fetch` | No. `fetch` skips BEA when it is absent. |
 | `HUDUSER_API_KEY` | `fetch` | No |
 | `FCC_API_USERNAME` | `internet` | No |
 | `FCC_API_HASH` | `internet` | No |
@@ -145,7 +146,7 @@ The `rent` command estimates the maximum Apify cost before it calls the actor. I
 
 The tool validates state codes and numeric options. A bad state code or a bad numeric value prints an error and exits with status 2. A missing key, a missing config file, or a database error exits with status 1. The supported states are CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, and VA. A state list accepts commas and repeated codes.
 
-The tool retries temporary HTTP statuses and transport errors a bounded number of times. It honors `Retry-After` and uses capped jitter between retries. It does not retry a permanent 4xx status. It removes keys and secret query values from error messages. It removes key variables from child processes. It limits and cleans command output and lookup URLs.
+The tool retries temporary HTTP statuses and transport errors a bounded number of times. It honors `Retry-After` and uses capped jitter between retries. It does not retry a permanent 4xx status. It removes keys and secret query values from error messages. It removes the tool's data-source key variables from child processes. It limits and cleans command output and lookup URLs.
 
 ## Configuration
 
@@ -230,6 +231,8 @@ timeout = 180
 ```
 
 For the `pi` adapter, set `provider = "pi"`. Set `pi_path` if the `pi` binary is not on `PATH`.
+
+The `command` and `pi` child processes keep your other environment variables. They do not receive the tool's data-source key variables: `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, `FCC_API_HASH`, and `APIFY_API_KEY`.
 
 ## Scoring
 

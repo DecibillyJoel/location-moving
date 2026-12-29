@@ -2371,6 +2371,10 @@ class CliHardeningTests(unittest.TestCase):
             ["rent", "--states", "PA", "--max-age", "-1", "--db", "/tmp/x.sqlite"],
             ["rent", "--states", "PA", "--max-cost", "-1", "--db", "/tmp/x.sqlite"],
             ["verify-crime", "--states", "PA", "--timeout", "0", "--db", "/tmp/x.sqlite"],
+            ["verify-crime", "--states", "PA", "--year", "0", "--db", "/tmp/x.sqlite"],
+            ["refresh-crime", "--states", "PA", "--year", "0", "--db", "/tmp/x.sqlite"],
+            ["fetch", "--states", "PA", "--crime-year", "0", "--db", "/tmp/x.sqlite"],
+            ["internet", "--states", "PA", "--ookla-date", "not-a-date", "--db", "/tmp/x.sqlite"],
             ["fetch", "--states", "PA,,DE", "--db", "/tmp/x.sqlite"],
             ["rank", "--states", "", "--db", "/tmp/x.sqlite"],
         ]

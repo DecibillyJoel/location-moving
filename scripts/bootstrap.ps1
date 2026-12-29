@@ -7,14 +7,21 @@ $Venv = Join-Path $Root ".venv"
 $Py = Join-Path $Venv "Scripts\python.exe"
 
 if (-not (Test-Path $Py)) {
-    Write-Host "creating $Venv"
     if (Get-Command py -ErrorAction SilentlyContinue) {
-        & py -3 -m venv $Venv
+        $PyCommand = "py"
+        $PyArgs = @("-3")
     } elseif (Get-Command python -ErrorAction SilentlyContinue) {
-        & python -m venv $Venv
+        $PyCommand = "python"
+        $PyArgs = @()
     } else {
         throw "Python 3.11 or later was not found. Install Python first."
     }
+    & $PyCommand @PyArgs -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python 3.11 or later is required."
+    }
+    Write-Host "creating $Venv"
+    & $PyCommand @PyArgs -m venv $Venv
     if ($LASTEXITCODE -ne 0) {
         throw "venv creation failed with exit status $LASTEXITCODE"
     }

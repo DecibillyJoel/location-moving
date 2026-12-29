@@ -184,39 +184,47 @@ def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
             conn = sqlite3.connect(uri, uri=True)
         except sqlite3.Error as exc:
             raise DatabaseError(f"cannot open database {path}: {exc}") from None
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+        except BaseException:
+            conn.close()
+            raise
         return conn
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 5000")
     try:
-        conn.execute("PRAGMA journal_mode = WAL")
-    except sqlite3.Error:
-        pass
-    conn.executescript(SCHEMA)
-    place_names = {row["name"] for row in conn.execute("PRAGMA table_info(places)")}
-    for column in ("median_age", "land_area_sqmi"):
-        if column not in place_names:
-            conn.execute(f"ALTER TABLE places ADD COLUMN {column} REAL")
-    names = {row["name"] for row in conn.execute("PRAGMA table_info(walkability)")}
-    for column in WALKABILITY_NEW_COLUMNS:
-        if column not in names:
-            conn.execute(f"ALTER TABLE walkability ADD COLUMN {column} REAL")
-    amenity_names = {row["name"] for row in conn.execute("PRAGMA table_info(amenities)")}
-    for column in AMENITIES_NEW_COLUMNS:
-        if column not in amenity_names:
-            conn.execute(f"ALTER TABLE amenities ADD COLUMN {column} INTEGER")
-    crime_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
-    for column, kind in CRIME_NEW_COLUMNS:
-        if column not in crime_names:
-            conn.execute(f"ALTER TABLE crime ADD COLUMN {column} {kind}")
-    web_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime_web)")}
-    for column, kind in CRIME_WEB_NEW_COLUMNS:
-        if column not in web_names:
-            conn.execute(f"ALTER TABLE crime_web ADD COLUMN {column} {kind}")
-    conn.commit()
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.Error:
+            pass
+        conn.executescript(SCHEMA)
+        place_names = {row["name"] for row in conn.execute("PRAGMA table_info(places)")}
+        for column in ("median_age", "land_area_sqmi"):
+            if column not in place_names:
+                conn.execute(f"ALTER TABLE places ADD COLUMN {column} REAL")
+        names = {row["name"] for row in conn.execute("PRAGMA table_info(walkability)")}
+        for column in WALKABILITY_NEW_COLUMNS:
+            if column not in names:
+                conn.execute(f"ALTER TABLE walkability ADD COLUMN {column} REAL")
+        amenity_names = {row["name"] for row in conn.execute("PRAGMA table_info(amenities)")}
+        for column in AMENITIES_NEW_COLUMNS:
+            if column not in amenity_names:
+                conn.execute(f"ALTER TABLE amenities ADD COLUMN {column} INTEGER")
+        crime_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
+        for column, kind in CRIME_NEW_COLUMNS:
+            if column not in crime_names:
+                conn.execute(f"ALTER TABLE crime ADD COLUMN {column} {kind}")
+        web_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime_web)")}
+        for column, kind in CRIME_WEB_NEW_COLUMNS:
+            if column not in web_names:
+                conn.execute(f"ALTER TABLE crime_web ADD COLUMN {column} {kind}")
+        conn.commit()
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -322,6 +330,13 @@ def _cost_for(
 
 
 def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[dict]:
+    try:
+        return _places(conn, states)
+    except sqlite3.Error as exc:
+        raise DatabaseError(f"cannot read database: {exc}") from None
+
+
+def _places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[dict]:
     sql = (
         "SELECT p.*, w.nat_walk_ind, w.block_group, w.transit_dist_m, w.transit_freq, "
         "a.coffee, a.food_drink, a.shops, a.fitness, a.parks, a.entertainment, "

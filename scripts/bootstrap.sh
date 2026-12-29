@@ -12,6 +12,10 @@ fi
 
 VENV="$ROOT/.venv"
 if [ ! -x "$VENV/bin/python" ]; then
+    if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+        echo "error: Python 3.11 or later is required." >&2
+        exit 1
+    fi
     echo "creating $VENV"
     "$PYTHON" -m venv "$VENV"
 fi

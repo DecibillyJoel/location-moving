@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 import re
+import threading
 from pathlib import Path
 
 import pyarrow as pa
@@ -130,7 +132,7 @@ def ensure_tiles(date: str, directory: Path, http=None) -> Path:
         attempts=2,
         label="Ookla tile download",
     )
-    partial = path.with_suffix(".part")
+    partial = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
     try:
         with partial.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=1 << 20):

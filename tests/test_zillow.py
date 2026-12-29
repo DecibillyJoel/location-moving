@@ -81,6 +81,15 @@ class ZillowTests(unittest.TestCase):
             ],
         )
 
+    def test_pick_prices_reads_scalar_price(self):
+        items = [
+            {"_type": "property", "bedrooms": 1, "price": 900, "url": "https://z/900"}
+        ]
+        self.assertEqual(
+            zillow.pick_prices(items),
+            [{"price": 900.0, "url": "https://z/900"}],
+        )
+
     def test_row_for_uses_two_cheapest(self):
         self.assertEqual(
             zillow.row_for("4219576", ITEMS, "2026-12-28"),

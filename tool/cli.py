@@ -99,6 +99,14 @@ def _validate_args(args) -> None:
     if hasattr(args, "max_cost") and args.max_cost is not None:
         if _finite_number(args.max_cost, "--max-cost") < 0:
             raise UsageError("--max-cost must be zero or more")
+    for name in ("crime_year", "year"):
+        if hasattr(args, name) and getattr(args, name) < 1:
+            raise UsageError(f"--{name.replace('_', '-')} must be one or more")
+    if hasattr(args, "ookla_date"):
+        try:
+            ookla.validate_date(args.ookla_date)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
 
 
 def main(argv: list[str] | None = None) -> int:

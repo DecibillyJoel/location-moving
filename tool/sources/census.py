@@ -87,7 +87,7 @@ def load_gazetteer(cache_path: Path, http=None) -> dict[str, tuple[float, float,
     if cache_path.exists() and cache_path.stat().st_size > 0:
         out: dict[str, tuple[float, float, float | None]] = {}
         try:
-            with cache_path.open(encoding="utf-8") as handle:
+            with cache_path.open(newline="", encoding="utf-8") as handle:
                 for row in csv.DictReader(handle):
                     area = row.get("land_sqmi")
                     out[row["geoid"]] = (

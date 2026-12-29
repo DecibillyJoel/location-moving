@@ -216,6 +216,33 @@ class CrimeWebTests(unittest.TestCase):
         got = crime_web.default_runner([sys.executable, "-c", script], 10)
         self.assertEqual(json.loads(got), {"violent_rate_per_100k": 407.0})
 
+    def test_default_runner_uses_utf8_and_resolves_windows_shim(self):
+        import io
+        from unittest import mock
+
+        line = (
+            '{"type": "turn_end", "message": {"stopReason": "stop", '
+            '"content": [{"type": "text", "text": "answer"}]}}\n'
+        )
+        process = mock.Mock()
+        process.stdout = io.StringIO(line)
+        process.poll.return_value = 0
+        process.returncode = 0
+        process.wait.return_value = 0
+        with mock.patch.object(
+            crime_web,
+            "resolve_executable",
+            return_value=[r"C:\tools\pi.cmd", "--print", "--mode", "json"],
+        ), mock.patch.object(
+            crime_web.subprocess, "Popen", return_value=process
+        ) as popen:
+            got = crime_web.default_runner(["pi", "--print"], 5)
+        self.assertEqual(got, "answer")
+        kwargs = popen.call_args.kwargs
+        self.assertEqual(kwargs["encoding"], "utf-8")
+        self.assertEqual(kwargs["errors"], "replace")
+        self.assertEqual(popen.call_args.args[0][0], r"C:\tools\pi.cmd")
+
     def test_json_command_inserts_json_mode(self):
         command = crime_web.pi_command("pi", "Savannah city, Georgia", "GA", 2024)
         cmd = crime_web._json_command(command)

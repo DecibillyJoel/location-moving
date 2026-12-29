@@ -104,13 +104,8 @@ def fetch_state_block_groups(
         offsets = [offset + i * PAGE_SIZE for i in range(batch)]
         with ThreadPoolExecutor(max_workers=batch) as pool:
             pages = list(pool.map(lambda off: _fetch_page(state_fips, off, http), offsets))
-        more = False
-        for index, (features, page_exceeded) in enumerate(pages):
+        for features, _ in pages:
             rows.extend(_rows(features))
-            if features or page_exceeded:
-                more = True
-            if len(features) >= PAGE_SIZE or page_exceeded:
-                more = True
         # Stop when the batch has fewer than the batch size of non-empty trailing pages.
         last_nonempty = max(
             (index for index, (features, page_exceeded) in enumerate(pages) if features or page_exceeded),
@@ -120,8 +115,6 @@ def fetch_state_block_groups(
             break
         batch = last_nonempty + 1
         offset += last_nonempty * PAGE_SIZE + PAGE_SIZE
-        if not more:
-            break
         # Continue only when the last fetched page in the batch may have more rows.
         last_features, last_exceeded = pages[last_nonempty]
         if len(last_features) < PAGE_SIZE and not last_exceeded:

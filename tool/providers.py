@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -91,6 +92,8 @@ def render_command(
         tokens = list(template)
     if not tokens:
         raise ProviderError("command template is empty")
+    if not str(tokens[0]).strip():
+        raise ProviderError("command template has an empty executable")
     def replace(match: re.Match) -> str:
         key = match.group(1)
         if key not in context:
@@ -100,13 +103,29 @@ def render_command(
     return [PLACEHOLDER_RE.sub(replace, str(token)) for token in tokens]
 
 
+def resolve_executable(command: list[str], *, windows: bool | None = None) -> list[str]:
+    """Resolve the program on Windows so .cmd and .bat shims start through Popen."""
+    if not command:
+        return command
+    use_windows = (os.name == "nt") if windows is None else windows
+    if not use_windows:
+        return command
+    resolved = shutil.which(str(command[0]))
+    if not resolved:
+        return command
+    return [resolved, *command[1:]]
+
+
 def run_command(command: list[str], timeout: int) -> str:
+    command = resolve_executable(command)
     try:
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             start_new_session=(os.name == "posix"),
             env=net.clean_child_env(),
         )

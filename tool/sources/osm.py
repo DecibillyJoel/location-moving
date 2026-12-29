@@ -1,6 +1,8 @@
 """Download and parse Geofabrik OpenStreetMap extracts for walk access metrics."""
 from __future__ import annotations
 
+import os
+import threading
 from pathlib import Path
 
 import osmium
@@ -22,7 +24,7 @@ def download_extract(state: str, directory: Path, http=requests.get) -> Path:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = extract_path(state, directory)
-    part = path.with_name(path.name + ".part")
+    part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
     url = f"{BASE_URL}/{SLUGS[state]}-latest.osm.pbf"
     response = None
     try:

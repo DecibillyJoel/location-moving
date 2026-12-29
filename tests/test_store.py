@@ -2,11 +2,34 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tool import store
 
 
 class StoreTests(unittest.TestCase):
+    def test_places_wraps_read_only_schema_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "old.sqlite"
+            conn = sqlite3.connect(path)
+            conn.execute(
+                "CREATE TABLE places (geoid TEXT PRIMARY KEY, name TEXT, state TEXT)"
+            )
+            conn.commit()
+            conn.close()
+            with store.open_db(path, read_only=True) as read_only:
+                with self.assertRaises(store.DatabaseError):
+                    store.places(read_only)
+
+    def test_connect_closes_handle_when_schema_init_fails(self):
+        fake = mock.Mock()
+        fake.executescript.side_effect = sqlite3.OperationalError("boom")
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(store.sqlite3, "connect", return_value=fake):
+                with self.assertRaises(sqlite3.OperationalError):
+                    store.connect(Path(d) / "places.sqlite")
+        fake.close.assert_called_once()
+
     def test_upsert_and_read_places(self):
         with tempfile.TemporaryDirectory() as d:
             conn = store.connect(Path(d) / "t.sqlite")

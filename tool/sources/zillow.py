@@ -52,7 +52,7 @@ def pick_prices(items: list[dict]) -> list[dict]:
         price = item.get("price")
         if isinstance(price, dict):
             price = price.get("value")
-        else:
+        if price is None:
             price = item.get("price.value")
         if isinstance(price, bool) or not isinstance(price, (int, float)):
             continue

@@ -173,25 +173,27 @@ class NetTests(unittest.TestCase):
         self.assertNotIn("ABC", got)
         self.assertNotIn("DEF", got)
 
-    def test_clean_child_env_removes_api_key_variables(self):
+    def test_clean_child_env_removes_project_key_variables(self):
         env = {
             "PATH": "/bin",
             "CENSUS_API_KEY": "secret",
+            "OPENROUTER_API_KEY": "keep",
             "CUSTOM_API_TOKEN": "token",
             "OTHER": "value",
         }
         with mock.patch.dict(os.environ, env, clear=True):
             got = net.clean_child_env()
         self.assertNotIn("CENSUS_API_KEY", got)
-        self.assertNotIn("CUSTOM_API_TOKEN", got)
+        self.assertEqual(got["OPENROUTER_API_KEY"], "keep")
+        self.assertEqual(got["CUSTOM_API_TOKEN"], "token")
         self.assertEqual(got["PATH"], "/bin")
         self.assertEqual(got["OTHER"], "value")
 
-    def test_clean_child_env_matches_sensitive_names_without_case(self):
-        env = {"custom_api_token": "token", "PATH": "/bin"}
+    def test_clean_child_env_matches_project_names_without_case(self):
+        env = {"census_api_key": "secret", "PATH": "/bin"}
         with mock.patch("tool.net.os.environ", env):
             got = net.clean_child_env(extra_remove=("path",))
-        self.assertNotIn("custom_api_token", got)
+        self.assertNotIn("census_api_key", got)
         self.assertNotIn("PATH", got)
 
     def test_kill_process_tree_stops_child(self):
@@ -232,6 +234,31 @@ class NetTests(unittest.TestCase):
             net.kill_process_tree(process)
         process.kill.assert_called_once()
 
+    def test_kill_process_tree_skips_exited_process(self):
+        process = mock.Mock()
+        process.poll.return_value = 0
+        with mock.patch.object(net.os, "name", "nt"), mock.patch.object(
+            net.subprocess, "run"
+        ) as run:
+            net.kill_process_tree(process)
+        run.assert_not_called()
+        process.kill.assert_not_called()
+
+    def test_kill_process_tree_prefers_system32_taskkill(self):
+        process = mock.Mock()
+        process.pid = 4321
+        process.poll.return_value = None
+        with tempfile.TemporaryDirectory() as d:
+            system32 = Path(d) / "System32"
+            system32.mkdir()
+            (system32 / "taskkill.exe").write_bytes(b"")
+            with mock.patch.dict(os.environ, {"SystemRoot": d}), mock.patch.object(
+                net.os, "name", "nt"
+            ), mock.patch.object(net.subprocess, "run") as run:
+                net.kill_process_tree(process)
+        args, _ = run.call_args
+        self.assertEqual(args[0][0], str(system32 / "taskkill.exe"))
+
 
 class ProviderTests(unittest.TestCase):
     def test_render_command_rejects_unmatched_quote(self):
@@ -270,6 +297,41 @@ class ProviderTests(unittest.TestCase):
             'tool.exe --quote="say \\"hi\\"" {geoid}', {"geoid": "1"}, windows=True
         )
         self.assertEqual(got, ["tool.exe", '--quote=say "hi"', "1"])
+
+    def test_render_command_rejects_empty_executable(self):
+        for template in ('"" arg1', "   ", ["", "arg1"], ["   "]):
+            with self.subTest(template=template):
+                with self.assertRaises(providers.ProviderError):
+                    providers.render_command(template, {})
+
+    def test_resolve_executable_uses_which_on_windows(self):
+        with mock.patch.object(
+            providers.shutil, "which", return_value=r"C:\tools\pi.cmd"
+        ) as which:
+            got = providers.resolve_executable(["pi", "--print"], windows=True)
+        self.assertEqual(got, [r"C:\tools\pi.cmd", "--print"])
+        which.assert_called_once_with("pi")
+
+    def test_resolve_executable_keeps_command_on_posix(self):
+        with mock.patch.object(providers.shutil, "which") as which:
+            got = providers.resolve_executable(["pi", "--print"], windows=False)
+        self.assertEqual(got, ["pi", "--print"])
+        which.assert_not_called()
+
+    def test_run_command_uses_utf8_popen_encoding(self):
+        class FakeProcess:
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return ('{"rate_per_100k": 1}', "")
+
+        with mock.patch.object(
+            providers.subprocess, "Popen", return_value=FakeProcess()
+        ) as popen:
+            providers.run_command([sys.executable, "-c", "pass"], timeout=5)
+        kwargs = popen.call_args.kwargs
+        self.assertEqual(kwargs["encoding"], "utf-8")
+        self.assertEqual(kwargs["errors"], "replace")
 
     def test_run_command_removes_keys_from_child_environment(self):
         script = "import os; print(os.environ.get('CENSUS_API_KEY', 'missing'))"

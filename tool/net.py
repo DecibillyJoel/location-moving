@@ -224,11 +224,12 @@ def scrub_secrets(text, secrets=()) -> str:
 
 
 def clean_child_env(extra_remove=()) -> dict[str, str]:
-    """Return a copy of the environment without API key and secret variables."""
+    """Return a copy of the environment without the tool's own data-source key variables."""
     remove = {str(name).upper() for name in extra_remove}
     env = {}
     for name, value in os.environ.items():
-        if _is_sensitive_env_name(name) or name.upper() in remove:
+        upper = name.upper()
+        if upper in SENSITIVE_ENV_VARS or upper in remove:
             continue
         env[name] = value
     return env
@@ -238,15 +239,23 @@ def kill_process_tree(process) -> None:
     """Kill a subprocess group on POSIX or a process tree on Windows. Guard against an exited process."""
     if process is None:
         return
+    try:
+        if process.poll() is not None:
+            return
+    except (OSError, ProcessLookupError):
+        pass
     if os.name == "posix":
         try:
             os.killpg(os.getpgid(process.pid), signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
             pass
     elif os.name == "nt":
+        system_root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+        candidate = os.path.join(system_root, "System32", "taskkill.exe")
+        taskkill = candidate if os.path.exists(candidate) else "taskkill"
         try:
             subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                [taskkill, "/PID", str(process.pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
