@@ -7,7 +7,7 @@ import requests
 
 ACTOR_URL = "https://api.apify.com/v2/acts/igolaizola~zillow-scraper-ppe/run-sync-get-dataset-items"
 COST_PER_RESULT = 0.0009
-MAX_ITEMS = 4
+MAX_ITEMS = 8
 LEGAL_SUFFIXES = {"city", "town", "borough", "township", "village", "municipality", "cdp"}
 
 
@@ -24,8 +24,9 @@ def search_name(place_name: str, state: str) -> str:
 def actor_input(place_name: str, state: str, max_items: int = MAX_ITEMS) -> dict:
     return {
         "operation": "rent",
-        "sortBy": "lowPrice",
+        "sortBy": "bedrooms",
         "minBeds": 1,
+        "maxBeds": 1,
         "minBaths": 1,
         "space": "entirePlace",
         "minPrice": 500,

@@ -166,6 +166,10 @@ def _sub_scores(
         "commutability": commutability,
         "cost_of_living": cost_score,
         "internet": internet,
+        "demographics": score.demographics_score(
+            record.get("median_age"),
+            score.population_density(record.get("population"), record.get("land_area_sqmi")),
+        ),
         "crime": score.crime_score(rate) if rate is not None else None,
         "property_crime": (
             score.property_crime_score(prop_rate) if prop_rate is not None else None
@@ -188,7 +192,7 @@ def _rent_candidates(
         if (record.get("population") or 0) < min_pop:
             continue
         sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS, zero_rent)
-        if all(value is None for value in sub.values()):
+        if all(value is None for key, value in sub.items() if key != "well_roundedness"):
             continue
         ranked.append((round(score.available_total(sub), 2), record))
     ranked.sort(key=lambda item: item[0], reverse=True)
@@ -235,8 +239,11 @@ def build_rank_rows(
             record.get("tests"),
         )
         sub = _sub_scores(record, rent_cap, weights, zero_rent)
-        if all(value is None for value in sub.values()):
+        if all(value is None for key, value in sub.items() if key != "well_roundedness"):
             continue
+        density = score.population_density(
+            record.get("population"), record.get("land_area_sqmi")
+        )
         _, crime_source = _crime_value(record)
         prop_rate, property_source = _property_crime_value(record)
         rows.append(
@@ -244,8 +251,13 @@ def build_rank_rows(
                 "name": record.get("name"),
                 "state": record.get("state"),
                 "population": record.get("population"),
+                "land_area_sqmi": record.get("land_area_sqmi"),
+                "population_density": (
+                    round(density, 1) if density is not None else None
+                ),
                 "median_rent": record.get("median_rent"),
                 "median_income": record.get("median_income"),
+                "median_age": record.get("median_age"),
                 "fmr_1br": record.get("fmr_1br"),
                 "fmr_2br": record.get("fmr_2br"),
                 "rent_source": rent_source,
@@ -270,6 +282,12 @@ def build_rank_rows(
                 "fitness": record.get("fitness"),
                 "parks": record.get("parks"),
                 "entertainment": record.get("entertainment"),
+                "nightlife": record.get("nightlife"),
+                "social": record.get("social"),
+                "music": record.get("music"),
+                "gaming": record.get("gaming"),
+                "tech": record.get("tech"),
+                "nerd": record.get("nerd"),
                 "essentials": record.get("essentials"),
                 "grocery_walk_m": record.get("grocery_walk_m"),
                 "pharmacy_walk_m": record.get("pharmacy_walk_m"),
@@ -280,6 +298,9 @@ def build_rank_rows(
                 "commutability_score": round(commutability, 1) if commutability is not None else None,
                 "cost_of_living_score": round(cost_score, 1) if cost_score is not None else None,
                 "internet_score": round(internet, 1) if internet is not None else None,
+                "demographics_score": (
+                    round(sub["demographics"], 1) if sub["demographics"] is not None else None
+                ),
                 "crime_score": round(sub["crime"], 1) if sub["crime"] is not None else None,
                 "crime_source": crime_source,
                 "crime_months_reported": record.get("crime_months_reported"),
@@ -387,9 +408,10 @@ def cmd_fetch(args) -> int:
         fetched = census.fetch_places(fips, census_key)
         place_rows = []
         for place in fetched:
-            lat, lon = gazetteer.get(place["geoid"], (None, None))
+            lat, lon, land_area = gazetteer.get(place["geoid"], (None, None, None))
             place_rows.append(
-                {**place, "state": state, "lat": lat, "lon": lon, "acs_year": census.ACS_YEAR}
+                {**place, "state": state, "lat": lat, "lon": lon,
+                 "land_area_sqmi": land_area, "acs_year": census.ACS_YEAR}
             )
         store.upsert(conn, "places", place_rows, ("geoid",))
         store.log_fetch(conn, "census", state, today)
@@ -886,7 +908,9 @@ def cmd_show(args) -> int:
         print(
             f"  amenities: coffee={_raw(row['coffee'])} food={_raw(row['food_drink'])} "
             f"shops={_raw(row['shops'])} fitness={_raw(row['fitness'])} parks={_raw(row['parks'])} "
-            f"entertainment={_raw(row['entertainment'])} essentials={_raw(row['essentials'])}"
+            f"entertainment={_raw(row['entertainment'])} nightlife={_raw(row['nightlife'])} "
+            f"social={_raw(row['social'])} music={_raw(row['music'])} gaming={_raw(row['gaming'])} "
+            f"tech={_raw(row['tech'])} nerd={_raw(row['nerd'])} essentials={_raw(row['essentials'])}"
         )
         print(
             f"  walks: grocery={_raw(row['grocery_walk_m'])} m pharmacy={_raw(row['pharmacy_walk_m'])} m "

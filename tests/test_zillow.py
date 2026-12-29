@@ -43,15 +43,16 @@ class ZillowTests(unittest.TestCase):
             zillow.actor_input("Dormont borough, Pennsylvania", "PA"),
             {
                 "operation": "rent",
-                "sortBy": "lowPrice",
+                "sortBy": "bedrooms",
                 "minBeds": 1,
+                "maxBeds": 1,
                 "minBaths": 1,
                 "space": "entirePlace",
                 "minPrice": 500,
                 "apartmentCommunity": False,
                 "locations": ["Dormont, PA"],
                 "locationType": "city",
-                "maxItems": 4,
+                "maxItems": 8,
                 "flattenOutput": True,
             },
         )
@@ -123,7 +124,7 @@ class ZillowTests(unittest.TestCase):
         self.assertEqual(seen["headers"], {"Authorization": "Bearer SECRETKEY"})
         self.assertEqual(seen["params"], {"timeout": 180})
         self.assertEqual(seen["json"]["locations"], ["Dormont, PA"])
-        self.assertEqual(seen["json"]["maxItems"], 4)
+        self.assertEqual(seen["json"]["maxItems"], 8)
 
         with self.assertRaises(RuntimeError) as caught:
             zillow.fetch_place_rentals(

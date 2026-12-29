@@ -35,13 +35,13 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Budget: one renter, $20 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($1,040 per month).
 - No commute anchor. The job is remote.
 - Move date: open.
-- Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Each carries more weight than walkability.
+- Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Commutability carries more weight than walkability.
 - Rent and cost of living are separate metrics.
 - Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
 - Cost of Living uses the BEA price level of Goods, Utilities, and Services: Other. It leaves out Services: Rents.
-- Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.15.
-- Weights: well-roundedness 0.50, violent crime 0.088477, property crime 0.088477, commutability 0.080247, cost of living 0.080247, internet 0.061728, rent 0.053498, amenities 0.026749, walkability 0.020576, coast 0.00.
-- Well-roundedness is the lowest score among the present metrics with a weight above zero. It does not include coast.
+- Internet comes from FCC place broadband summaries and Ookla measured speed tiles. It is one metric with a weight of 0.0125.
+- Weights: well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125, coast 0.00.
+- Well-roundedness is the lowest score among the metrics with a weight above zero. A missing metric counts as 0. It does not include coast.
 
 ## Approaches
 
@@ -51,8 +51,8 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Data sources (checked live 2026-12-27)
 
-1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, and median household income.
-2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID.
+1. Census ACS 5-year 2024 at `api.census.gov`. Request: `https://api.census.gov/data/2024/acs/acs5?get=NAME,B01003_001E,B25064_001E,B19013_001E,B01002_001E&for=place:*&in=state:{fips}&key=...`. Needs `CENSUS_API_KEY`. Gives one row per place with population, median gross rent, median household income, and median age.
+2. Census Gazetteer 2024 place file. Keyless ZIP. Gives place centroid latitude and longitude by GEOID, and land area in square miles (`ALAND_SQMI`). Population density is population divided by land area.
 3. EPA National Walkability Index. Keyless ArcGIS attribute query per state. Request: `where=STATEFP='{fips}'&outFields=GEOID20,NatWalkInd,D4A,D4C&returnGeometry=false&f=json`, paged with `resultOffset` and `resultRecordCount=1000`. Gives `NatWalkInd` from 1 to 20 for each block group. `D4A` is the distance in meters to the nearest transit stop. `D4C` is the weekday 7 to 9 am transit frequency near the block group. EPA marks missing values with a negative sentinel. The tool stores those as `NULL`.
 4. FBI Crime Data Explorer. Needs `FBI_API_KEY`. `agency/byStateAbbr/{ST}` gives agency names, types, and coordinates. `summarized/agency/{ori}/V?from=01-{year}&to=12-{year}&type=counts` gives monthly violent crime counts and agency population. `summarized/agency/{ori}/P?from=01-{year}&to=12-{year}&type=counts` gives monthly property crime counts with the same structure. A crime rate is the 12-month sum divided by population, times 100,000. The tool also reads `months_reported`, the count of numeric monthly values, and `participated_population`, the maximum value in `populations.participated_population[agency_name]`. The `crime` table stores the violent fields and the property fields.
 5. BEA Regional Price Parities. Needs `BEA_API_KEY`. Dataset `Regional`, year `2024`.
@@ -89,12 +89,12 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 Each metric gives a score from 0 to 100. Higher is better.
 
 - Walkability: `(NatWalkInd - 1) / 19 * 100`.
-- Amenities: the equal-weight mean of six category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, and entertainment. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, and 2. A count is the number of points of interest inside the 1600 m walk reach.
+- Amenities: the equal-weight mean of twelve category sub-scores. The categories are coffee, food_drink, shops, fitness, parks, entertainment, nightlife, social, music, gaming, tech, and nerd. A sub-score is `min(1, count / target) * 100`. The targets are 5, 10, 8, 2, 2, 2, 3, 2, 1, 1, 1, and 1. A count is the number of points of interest inside the 1600 m walk reach. Bar, pub, and nightclub count in nightlife only. Community, conference, event, social, and exhibition centres count in social. Leisure `community_centre` also counts in social. Music shops, musical instrument shops, music schools, and music venues count in music. Video game shops, game shops, amusement arcades, and escape games count in gaming. Electronics shops, computer shops, electronics repair, coworking offices, and coworking spaces count in tech. Book, comic, anime, hobby, model, and art shops and public bookcases count in nerd.
 - Commutability: a weighted mean of five parts. The parts are grocery walk time (30), pharmacy walk time (15), essential service types (20), transit stop walk time (15), and EPA transit frequency (20). A walk time scores 100 at 5 minutes and 0 at 20 minutes for errands. It scores 100 at 3 minutes and 0 at 15 minutes for transit. Essentials score 100 at 5 types. Transit frequency scores 100 at 20 trips per hour. A missing transit frequency drops that part. A walk search with no match inside the reach gives 0 for that part.
-- Violent crime: `100 * (1 - rate / 250)`, clamped to 0 to 100. A rate of 250 per 100,000 or more gives 0. The rate is `crime_web_rate` when present, else the FBI CDE `violent_rate`. A missing rate gives no crime score. A web rate without an FBI rate keeps the place unmarked for `partial`.
-- Property crime: `100 * (1 - rate / 1600)`, clamped to 0 to 100. A rate of 1600 per 100,000 or more gives 0. The rate is `property_web_rate` when present, else the FBI CDE `property_rate`. A missing rate gives no property crime score.
+- Violent crime: 100 at a rate of 150 per 100,000 or less. It ramps linearly to 0 at 325 per 100,000, and stays 0 above 325. The rate is `crime_web_rate` when present, else the FBI CDE `violent_rate`. A missing rate gives no crime score. A web rate without an FBI rate keeps the place unmarked for `partial`.
+- Property crime: 100 at a rate of 750 per 100,000 or less. It ramps linearly to 0 at 1650 per 100,000, and stays 0 above 1650. The rate is `property_web_rate` when present, else the FBI CDE `property_rate`. A missing rate gives no property crime score.
 - Rent: `clamp(100 * (rent_zero - rent) / (rent_zero - rent_cap))`. Rent at or below the 30% rent cap gives 100. Rent at 50% of monthly wage gives 0. The value is the Zillow 1-bedroom rent when present, else the HUD 1-bedroom county FMR.
-- Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (120 - index) / 40)`. An index of 80 or less gives 100, 100 gives 50, and 120 or more gives 0.
+- Cost of living: the BEA index is the mean of Goods, Utilities, and Services: Other. The score is `clamp(100 * (200 - index) / 120)`. An index of 80 or less gives 100, 100 gives 83.3, and 200 or more gives 0.
 - Cost of living resolution order. The tool takes the first level with a full index:
   1. Metro. The county joins the CBSA code through `county_cbsa`. The area type must be Metropolitan Statistical Area.
   2. Nonmetropolitan portion of the state (`{state_fips}999`).
@@ -105,17 +105,20 @@ Each metric gives a score from 0 to 100. Higher is better.
   - Latency: `clamp(100 * (80 - ms) / 60)`. 20 ms or less gives 100. 80 ms or more gives 0.
   - Test volume: `clamp(100 * log10(1 + tests) / log10(1001))`. 1000 tests gives 100.
 - Coast distance: `100 * (1 - km / 1000)`, clamped to 0 to 100.
-- Well-roundedness: the lowest score among the present metrics with a weight above zero. Coast does not count because its weight is zero. A missing metric drops out. Every metric missing gives no value.
-- Total: weighted sum. Defaults are well-roundedness 0.50, violent crime 0.088477, property crime 0.088477, commutability 0.080247, cost of living 0.080247, internet 0.061728, rent 0.053498, amenities 0.026749, walkability 0.020576, coast 0.00.
+- Demographics: the equal-weight mean of the present age and population density parts. Each part ramps linearly between its limits.
+  - Age: `clamp(100 * (age - 25) / 8)` below 33, 100 from 33 to 40, and `clamp(100 * (50 - age) / 10)` above 40. An age of 25 or less, or 50 or more, gives 0.
+  - Density: people per square mile of land, `population / land_area_sqmi`. `clamp(100 * (density - 3000) / 3000)` below 6000, 100 from 6000 to 15000, and `clamp(100 * (22000 - density) / 7000)` above 15000. A density of 3000 or less, or 22000 or more, gives 0. A missing or zero land area gives no density part.
+- Well-roundedness: the lowest score among the metrics with a weight above zero. A missing metric counts as 0. Coast does not count because its weight is zero.
+- Total: weighted sum. Defaults are well-roundedness 0.20, rent 0.20, crime 0.20, property crime 0.10, cost of living 0.20, commutability 0.05, internet 0.0125, amenities 0.0125, demographics 0.0125, walkability 0.0125, coast 0.00.
 - The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It does not drop rows with a missing rent value.
-- A place with a missing metric stays in the ranking. The total uses only the metrics with a value and a weight above zero, and the weights are divided by their sum. The row is marked `partial`. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
+- A place with a missing metric stays in the ranking. A missing metric counts as 0 in the total and in well-roundedness. A place with no metric value at all is dropped. The row is marked `partial` when a weighted metric is missing. This covers a place with no crime agency, no rents, or no road within 150 m of the centroid.
 - A `crime_scope` of `county` marks a county-level crime rate. A `crime_scope` of `none` marks no crime data.
 
 ## Limits
 
 - A place centroid is one point. Large or odd-shaped places get one walkability value.
 - A small-town crime rate is noisy. A population floor of 5,000 applies to the score.
-- The property crime score is 100 at a rate of 0 and 0 at 1,600 per 100,000. The US average property crime rate is about 1,900 per 100,000, so many places score 0.
+- The property crime score is 100 at or below 750 per 100,000 and 0 at 1,650 per 100,000. The US average property crime rate is about 1,900 per 100,000, so many places score 0.
 - The `crime` table has one `year` column for both kinds. If one kind refreshes and the other fails, the old rate is labelled with the new year.
 - A county crime rate covers the sheriff's jurisdiction. It is not the town's own rate.
 - A state police rate covers the troop's patrol area in the county. It is not the town's own rate.

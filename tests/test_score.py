@@ -11,14 +11,16 @@ class ScoreTests(unittest.TestCase):
 
     def test_crime_score_clamps(self):
         self.assertAlmostEqual(score.crime_score(0), 100.0)
-        self.assertAlmostEqual(score.crime_score(125), 50.0)
-        self.assertAlmostEqual(score.crime_score(250), 0.0)
+        self.assertAlmostEqual(score.crime_score(150), 100.0)
+        self.assertAlmostEqual(score.crime_score(237.5), 50.0)
+        self.assertAlmostEqual(score.crime_score(325), 0.0)
         self.assertAlmostEqual(score.crime_score(5000), 0.0)
 
     def test_property_crime_score_endpoints(self):
         self.assertAlmostEqual(score.property_crime_score(0), 100.0)
-        self.assertAlmostEqual(score.property_crime_score(800), 50.0)
-        self.assertAlmostEqual(score.property_crime_score(1600), 0.0)
+        self.assertAlmostEqual(score.property_crime_score(750), 100.0)
+        self.assertAlmostEqual(score.property_crime_score(1200), 50.0)
+        self.assertAlmostEqual(score.property_crime_score(1650), 0.0)
         self.assertAlmostEqual(score.property_crime_score(5000), 0.0)
 
     def test_rent_score(self):
@@ -47,6 +49,7 @@ class ScoreTests(unittest.TestCase):
                 "property_crime": 0,
                 "rent": 50,
                 "internet": 0,
+                "demographics": 0,
                 "coast": 100,
                 "well_roundedness": 20,
             }
@@ -62,60 +65,63 @@ class ScoreTests(unittest.TestCase):
     def test_rent_cap_for(self):
         self.assertAlmostEqual(score.rent_cap_for(18), 936.0)
 
-    def test_available_total_renormalizes_missing_metric(self):
+    def test_available_total_treats_missing_as_zero(self):
         w = score.DEFAULT_WEIGHTS
         got = score.available_total({"walkability": 100, "crime": None, "rent": 50, "coast": 100})
-        expected = (100 * w["walkability"] + 50 * w["rent"]) / (
-            w["walkability"] + w["rent"] + w["coast"]
-        )
+        expected = 100 * w["walkability"] + 50 * w["rent"] + 100 * w["coast"]
         self.assertAlmostEqual(got, expected)
 
     def test_default_weights(self):
         self.assertEqual(
             score.DEFAULT_WEIGHTS,
             {
-                "well_roundedness": 0.5,
-                "walkability": 0.020576,
-                "amenities": 0.026749,
-                "commutability": 0.080247,
-                "cost_of_living": 0.080247,
-                "crime": 0.088477,
-                "property_crime": 0.088477,
-                "rent": 0.053498,
-                "internet": 0.061728,
+                "well_roundedness": 0.20,
+                "walkability": 0.0125,
+                "amenities": 0.0125,
+                "commutability": 0.05,
+                "cost_of_living": 0.20,
+                "crime": 0.20,
+                "property_crime": 0.10,
+                "rent": 0.20,
+                "internet": 0.0125,
+                "demographics": 0.0125,
                 "coast": 0.0,
             },
         )
 
-    def test_weights_sum_and_property_equals_violent(self):
+    def test_weights_sum_and_target_weights(self):
         self.assertAlmostEqual(sum(score.DEFAULT_WEIGHTS.values()), 1.0, places=5)
-        self.assertEqual(
-            score.DEFAULT_WEIGHTS["property_crime"], score.DEFAULT_WEIGHTS["crime"]
-        )
-        self.assertEqual(score.DEFAULT_WEIGHTS["well_roundedness"], 0.5)
+        self.assertEqual(score.DEFAULT_WEIGHTS["well_roundedness"], 0.20)
+        self.assertEqual(score.DEFAULT_WEIGHTS["rent"], 0.20)
+        self.assertEqual(score.DEFAULT_WEIGHTS["cost_of_living"], 0.20)
+        self.assertEqual(score.DEFAULT_WEIGHTS["crime"], 0.20)
+        self.assertEqual(score.DEFAULT_WEIGHTS["property_crime"], 0.10)
+        self.assertEqual(score.DEFAULT_WEIGHTS["commutability"], 0.05)
+        self.assertEqual(score.DEFAULT_WEIGHTS["demographics"], 0.0125)
+        self.assertEqual(score.DEFAULT_WEIGHTS["coast"], 0.0)
 
-    def test_well_roundedness_is_lowest_present_weighted_score(self):
+    def test_well_roundedness_is_lowest_weighted_score(self):
         scores = {
             "walkability": 80,
             "amenities": 40,
-            "coast": 10,
-            "crime": None,
-            "property_crime": None,
-            "well_roundedness": 99,
-        }
-        self.assertAlmostEqual(score.well_roundedness_score(scores), 40.0)
-        scores = {
-            "walkability": 80,
-            "amenities": 40,
-            "coast": 10,
+            "commutability": 70,
+            "cost_of_living": 70,
             "crime": 55,
             "property_crime": 30,
+            "rent": 65,
+            "internet": 90,
+            "demographics": 60,
+            "coast": 10,
             "well_roundedness": 99,
         }
         self.assertAlmostEqual(score.well_roundedness_score(scores), 30.0)
         scores["crime"] = 25
         self.assertAlmostEqual(score.well_roundedness_score(scores), 25.0)
-        self.assertIsNone(score.well_roundedness_score({"coast": 10, "crime": None}))
+        scores["crime"] = None
+        self.assertAlmostEqual(score.well_roundedness_score(scores), 0.0)
+        self.assertAlmostEqual(
+            score.well_roundedness_score({"coast": 10, "crime": None}), 0.0
+        )
 
     def test_internet_score_all_parts_max(self):
         self.assertAlmostEqual(score.internet_score(1.0, 1.0, 20.0, 1000), 100.0)
@@ -134,12 +140,25 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.internet_score(0.0, 0.0, 100.0, 0), 0.0)
 
     def test_amenity_score_reaches_100_at_targets(self):
-        counts = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
+        counts = {
+            "coffee": 5,
+            "food_drink": 10,
+            "shops": 8,
+            "fitness": 2,
+            "parks": 2,
+            "entertainment": 2,
+            "nightlife": 3,
+            "social": 2,
+            "music": 1,
+            "gaming": 1,
+            "tech": 1,
+            "nerd": 1,
+        }
         self.assertAlmostEqual(score.amenity_score(counts), 100.0)
 
     def test_amenity_score_zero_and_partial(self):
         self.assertAlmostEqual(score.amenity_score({}), 0.0)
-        self.assertAlmostEqual(score.amenity_score({"coffee": 5}), 100.0 / 6)
+        self.assertAlmostEqual(score.amenity_score({"coffee": 5}), 100.0 / 12)
 
     def test_commutability_score_all_parts(self):
         got = score.commutability_score(400.0, 400.0, 240.0, 5, 20.0)
@@ -164,9 +183,45 @@ class ScoreTests(unittest.TestCase):
         got = score.commutability_score(400.0, 400.0, 240.0, None, 20.0)
         self.assertAlmostEqual(got, 100.0)
 
+    def test_age_score_ramps_and_plateau(self):
+        self.assertAlmostEqual(score.age_score(25), 0.0)
+        self.assertAlmostEqual(score.age_score(29), 50.0)
+        self.assertAlmostEqual(score.age_score(33), 100.0)
+        self.assertAlmostEqual(score.age_score(36.5), 100.0)
+        self.assertAlmostEqual(score.age_score(40), 100.0)
+        self.assertAlmostEqual(score.age_score(45), 50.0)
+        self.assertAlmostEqual(score.age_score(50), 0.0)
+        self.assertAlmostEqual(score.age_score(18), 0.0)
+        self.assertIsNone(score.age_score(None))
+
+    def test_population_density(self):
+        self.assertAlmostEqual(score.population_density(300000, 25.0), 12000.0)
+        self.assertIsNone(score.population_density(1000, 0))
+        self.assertIsNone(score.population_density(None, 5.0))
+        self.assertIsNone(score.population_density(1000, None))
+
+    def test_density_score_ramps_and_plateau(self):
+        self.assertAlmostEqual(score.density_score(3000), 0.0)
+        self.assertAlmostEqual(score.density_score(4500), 50.0)
+        self.assertAlmostEqual(score.density_score(6000), 100.0)
+        self.assertAlmostEqual(score.density_score(11000), 100.0)
+        self.assertAlmostEqual(score.density_score(15000), 100.0)
+        self.assertAlmostEqual(score.density_score(18500), 50.0)
+        self.assertAlmostEqual(score.density_score(22000), 0.0)
+        self.assertAlmostEqual(score.density_score(3000), 0.0)
+        self.assertAlmostEqual(score.density_score(25000), 0.0)
+        self.assertIsNone(score.density_score(None))
+
+    def test_demographics_score_means_present_parts(self):
+        self.assertAlmostEqual(score.demographics_score(40, 10000), 100.0)
+        self.assertAlmostEqual(score.demographics_score(29, 10000), 75.0)
+        self.assertAlmostEqual(score.demographics_score(33, 4500), 75.0)
+        self.assertAlmostEqual(score.demographics_score(None, 4500), 50.0)
+        self.assertIsNone(score.demographics_score(None, None))
+
     def test_cost_of_living_score_endpoints(self):
         self.assertAlmostEqual(score.cost_of_living_score(80), 100.0)
-        self.assertAlmostEqual(score.cost_of_living_score(100), 50.0)
-        self.assertAlmostEqual(score.cost_of_living_score(120), 0.0)
+        self.assertAlmostEqual(score.cost_of_living_score(100), 83.33, places=2)
+        self.assertAlmostEqual(score.cost_of_living_score(200), 0.0)
         self.assertAlmostEqual(score.cost_of_living_score(70), 100.0)
-        self.assertAlmostEqual(score.cost_of_living_score(130), 0.0)
+        self.assertAlmostEqual(score.cost_of_living_score(210), 0.0)

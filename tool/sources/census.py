@@ -14,7 +14,7 @@ GAZETTEER_URL = (
     "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/"
     "2024_Gaz_place_national.zip"
 )
-ACS_VARIABLES = "NAME,B01003_001E,B25064_001E,B19013_001E"
+ACS_VARIABLES = "NAME,B01003_001E,B25064_001E,B19013_001E,B01002_001E"
 STATE_FIPS = {
     "CT": "09",
     "DE": "10",
@@ -73,18 +73,24 @@ def fetch_places(state_fips: str, key: str, http=requests.get) -> list[dict]:
                 "population": int(population) if population is not None else None,
                 "median_rent": _number(row[idx["B25064_001E"]]),
                 "median_income": _number(row[idx["B19013_001E"]]),
+                "median_age": _number(row[idx["B01002_001E"]]),
             }
         )
     return out
 
 
-def load_gazetteer(cache_path: Path, http=requests.get) -> dict[str, tuple[float, float]]:
+def load_gazetteer(cache_path: Path, http=requests.get) -> dict[str, tuple[float, float, float | None]]:
     cache_path = Path(cache_path)
     if cache_path.exists():
-        out: dict[str, tuple[float, float]] = {}
+        out: dict[str, tuple[float, float, float | None]] = {}
         with cache_path.open(encoding="utf-8") as handle:
             for row in csv.DictReader(handle):
-                out[row["geoid"]] = (float(row["lat"]), float(row["lon"]))
+                area = row.get("land_sqmi")
+                out[row["geoid"]] = (
+                    float(row["lat"]),
+                    float(row["lon"]),
+                    float(area) if area not in (None, "") else None,
+                )
         return out
 
     response = http(GAZETTEER_URL, timeout=300)
@@ -103,12 +109,14 @@ def load_gazetteer(cache_path: Path, http=requests.get) -> dict[str, tuple[float
             continue
         lat = float(row["INTPTLAT"])
         lon = float(row["INTPTLONG"])
-        out[geoid] = (lat, lon)
-        rows.append({"geoid": geoid, "lat": lat, "lon": lon})
+        land = row.get("ALAND_SQMI")
+        land_sqmi = float(land) if land not in (None, "") else None
+        out[geoid] = (lat, lon, land_sqmi)
+        rows.append({"geoid": geoid, "lat": lat, "lon": lon, "land_sqmi": land_sqmi})
 
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with cache_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["geoid", "lat", "lon"])
+        writer = csv.DictWriter(handle, fieldnames=["geoid", "lat", "lon", "land_sqmi"])
         writer.writeheader()
         writer.writerows(rows)
     return out

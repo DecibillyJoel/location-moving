@@ -12,8 +12,10 @@ CREATE TABLE IF NOT EXISTS places (
     lat REAL,
     lon REAL,
     population INTEGER,
+    land_area_sqmi REAL,
     median_rent REAL,
     median_income REAL,
+    median_age REAL,
     acs_year TEXT
 );
 CREATE TABLE IF NOT EXISTS walkability (
@@ -31,6 +33,12 @@ CREATE TABLE IF NOT EXISTS amenities (
     fitness INTEGER,
     parks INTEGER,
     entertainment INTEGER,
+    nightlife INTEGER,
+    social INTEGER,
+    music INTEGER,
+    gaming INTEGER,
+    tech INTEGER,
+    nerd INTEGER,
     essentials INTEGER,
     grocery_walk_m REAL,
     pharmacy_walk_m REAL,
@@ -142,6 +150,7 @@ DATA_TABLES = {
     "crime_web",
 }
 WALKABILITY_NEW_COLUMNS = ("transit_dist_m", "transit_freq")
+AMENITIES_NEW_COLUMNS = ("nightlife", "social", "music", "gaming", "tech", "nerd")
 CRIME_NEW_COLUMNS = (
     ("months_reported", "INTEGER"),
     ("participated_population", "INTEGER"),
@@ -166,10 +175,18 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    place_names = {row["name"] for row in conn.execute("PRAGMA table_info(places)")}
+    for column in ("median_age", "land_area_sqmi"):
+        if column not in place_names:
+            conn.execute(f"ALTER TABLE places ADD COLUMN {column} REAL")
     names = {row["name"] for row in conn.execute("PRAGMA table_info(walkability)")}
     for column in WALKABILITY_NEW_COLUMNS:
         if column not in names:
             conn.execute(f"ALTER TABLE walkability ADD COLUMN {column} REAL")
+    amenity_names = {row["name"] for row in conn.execute("PRAGMA table_info(amenities)")}
+    for column in AMENITIES_NEW_COLUMNS:
+        if column not in amenity_names:
+            conn.execute(f"ALTER TABLE amenities ADD COLUMN {column} INTEGER")
     crime_names = {row["name"] for row in conn.execute("PRAGMA table_info(crime)")}
     for column, kind in CRIME_NEW_COLUMNS:
         if column not in crime_names:
@@ -233,6 +250,7 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
     sql = (
         "SELECT p.*, w.nat_walk_ind, w.block_group, w.transit_dist_m, w.transit_freq, "
         "a.coffee, a.food_drink, a.shops, a.fitness, a.parks, a.entertainment, "
+        "a.nightlife, a.social, a.music, a.gaming, a.tech, a.nerd, "
         "a.essentials, a.grocery_walk_m, a.pharmacy_walk_m, a.transit_walk_m, "
         "c.violent_rate, c.ori, "
         "c.agency_name, c.crime_scope, c.year AS crime_year, "

@@ -12,6 +12,24 @@ class CrimeWebTests(unittest.TestCase):
                      "burglary", "larceny-theft", "motor vehicle theft"):
             self.assertIn(text, prompt)
 
+    def test_build_prompt_asks_the_model_to_stop_without_confidence(self):
+        prompt = crime_web.build_prompt("Seven Fields borough, Pennsylvania", "PA", 2024)
+        for text in (
+            "confident",
+            "Do not guess",
+            "FBI Crime Data Explorer",
+            "JavaScript",
+            "internal data endpoints",
+            "does not open",
+            "proxy readers, viewer sites",
+            "return null rates",
+            "write the reason in notes, and stop",
+            "county, or state police report that covers this place is acceptable",
+        ):
+            self.assertIn(text, prompt)
+        self.assertNotIn("at most", prompt)
+        self.assertNotIn("web_search calls", prompt)
+
     def test_prompt_summary_shows_both_fbi_rates(self):
         self.assertEqual(
             crime_web.prompt_summary("Savannah city, Georgia", "GA", 2024, 31.4, 1900.0),
@@ -183,26 +201,60 @@ class CrimeWebTests(unittest.TestCase):
                 timeout=30, runner=runner,
             )
 
-    def test_default_runner_returns_stdout_and_raises_on_error(self):
-        import subprocess
-        from unittest import mock
+    def test_default_runner_reads_json_mode_answer(self):
+        import json
+        import sys
 
-        done = subprocess.CompletedProcess(
-            ["pi"], 0, stdout='{"violent_rate_per_100k": 407.0}', stderr=""
+        script = (
+            "import json, sys\n"
+            "print('warning line', file=sys.stderr)\n"
+            "print(json.dumps({'type': 'turn_end', 'message': {'stopReason': 'toolUse', 'content': []}}))\n"
+            "answer = {'violent_rate_per_100k': 407.0}\n"
+            "print(json.dumps({'type': 'turn_end', 'message': {'stopReason': 'stop', "
+            "'content': [{'type': 'text', 'text': json.dumps(answer)}]}}))\n"
         )
-        with mock.patch.object(crime_web.subprocess, "run", return_value=done):
-            self.assertEqual(
-                crime_web.default_runner(["pi"], 5), '{"violent_rate_per_100k": 407.0}'
+        got = crime_web.default_runner([sys.executable, "-c", script], 10)
+        self.assertEqual(json.loads(got), {"violent_rate_per_100k": 407.0})
+
+    def test_json_command_inserts_json_mode(self):
+        command = crime_web.pi_command("pi", "Savannah city, Georgia", "GA", 2024)
+        cmd = crime_web._json_command(command)
+        self.assertEqual(cmd[cmd.index("--print") + 1:cmd.index("--print") + 3],
+                         ["--mode", "json"])
+        self.assertEqual(crime_web._json_command(cmd), cmd)
+
+    def test_default_runner_enforces_timeout(self):
+        import sys
+
+        with self.assertRaisesRegex(RuntimeError, "pi timed out after 1s"):
+            crime_web.default_runner(
+                [sys.executable, "-c", "import time; time.sleep(5)"], 1
             )
-        with mock.patch.object(
-            crime_web.subprocess, "run", side_effect=subprocess.TimeoutExpired(["pi"], 5)
-        ):
-            with self.assertRaises(RuntimeError):
-                crime_web.default_runner(["pi"], 5)
-        failed = subprocess.CompletedProcess(["pi"], 1, stdout="", stderr="boom")
-        with mock.patch.object(crime_web.subprocess, "run", return_value=failed):
-            with self.assertRaises(RuntimeError):
-                crime_web.default_runner(["pi"], 5)
+
+    def test_default_runner_stops_after_max_turns(self):
+        import sys
+
+        script = (
+            "import json\n"
+            "event = {'type': 'turn_end', 'message': {'stopReason': 'toolUse', 'content': []}}\n"
+            "for _ in range(5):\n"
+            "    print(json.dumps(event))\n"
+        )
+        with self.assertRaisesRegex(RuntimeError, "pi stopped after 2 turns"):
+            crime_web.default_runner([sys.executable, "-c", script], 10, max_turns=2)
+
+    def test_default_runner_raises_on_failed_process(self):
+        import sys
+
+        script = "import sys; print('boom', file=sys.stderr); sys.exit(1)"
+        with self.assertRaisesRegex(RuntimeError, "pi exited with status 1: boom"):
+            crime_web.default_runner([sys.executable, "-c", script], 10)
+
+    def test_default_runner_raises_when_no_answer(self):
+        import sys
+
+        with self.assertRaisesRegex(RuntimeError, "pi returned no answer"):
+            crime_web.default_runner([sys.executable, "-c", "pass"], 10)
 
     def test_row_for_maps_both_kinds(self):
         row = crime_web.row_for(

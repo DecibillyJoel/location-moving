@@ -4,27 +4,52 @@ from __future__ import annotations
 import math
 
 DEFAULT_WEIGHTS = {
-    "well_roundedness": 0.5,
-    "rent": 0.053498,
-    "crime": 0.088477,
-    "property_crime": 0.088477,
-    "internet": 0.061728,
-    "amenities": 0.026749,
-    "commutability": 0.080247,
-    "cost_of_living": 0.080247,
-    "walkability": 0.020576,
+    "well_roundedness": 0.20,
+    "rent": 0.20,
+    "crime": 0.20,
+    "property_crime": 0.10,
+    "cost_of_living": 0.20,
+    "commutability": 0.05,
+    "internet": 0.0125,
+    "amenities": 0.0125,
+    "demographics": 0.0125,
+    "walkability": 0.0125,
     "coast": 0.0,
 }
-AMENITY_TARGETS = {"coffee": 5, "food_drink": 10, "shops": 8, "fitness": 2, "parks": 2, "entertainment": 2}
+AMENITY_TARGETS = {
+    "coffee": 5,
+    "food_drink": 10,
+    "shops": 8,
+    "fitness": 2,
+    "parks": 2,
+    "entertainment": 2,
+    "nightlife": 3,
+    "social": 2,
+    "music": 1,
+    "gaming": 1,
+    "tech": 1,
+    "nerd": 1,
+}
 COMMUTE_PART_WEIGHTS = {"grocery": 30, "pharmacy": 15, "essentials": 20, "transit": 15, "transit_freq": 20}
 INTERNET_PART_WEIGHTS = {"wired": 30, "fast": 30, "latency": 25, "tests": 15}
 LATENCY_BEST_MS = 20.0
 LATENCY_WORST_MS = 80.0
 TESTS_TARGET = 1000
 WALK_M_PER_MIN = 80.0
-CRIME_RATE_CEILING = 250
-PROPERTY_CRIME_RATE_CEILING = 1600
+CRIME_RATE_PLATEAU = 150.0
+CRIME_RATE_CEILING = 325.0
+PROPERTY_CRIME_RATE_PLATEAU = 750.0
+PROPERTY_CRIME_RATE_CEILING = 1650.0
 RENT_ZERO_SHARE = 0.50
+AGE_ZERO_LOW = 25.0
+AGE_BEST_LOW = 33.0
+AGE_BEST_HIGH = 40.0
+AGE_ZERO_HIGH = 50.0
+DENSITY_ZERO_LOW = 3000.0
+DENSITY_BEST_LOW = 6000.0
+DENSITY_BEST_HIGH = 15000.0
+DENSITY_ZERO_HIGH = 22000.0
+DEMOGRAPHICS_PART_WEIGHTS = {"age": 50, "density": 50}
 
 
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -39,12 +64,66 @@ def walkability_score(nat_walk_ind: float) -> float:
     return clamp((nat_walk_ind - 1) / 19 * 100)
 
 
+def age_score(median_age: float | None) -> float | None:
+    """Return 100 from 33 to 40, 0 at 25 or less and 50 or more."""
+    if median_age is None:
+        return None
+    if median_age <= AGE_ZERO_LOW or median_age >= AGE_ZERO_HIGH:
+        return 0.0
+    if median_age < AGE_BEST_LOW:
+        return clamp(100 * (median_age - AGE_ZERO_LOW) / (AGE_BEST_LOW - AGE_ZERO_LOW))
+    if median_age <= AGE_BEST_HIGH:
+        return 100.0
+    return clamp(100 * (AGE_ZERO_HIGH - median_age) / (AGE_ZERO_HIGH - AGE_BEST_HIGH))
+
+
+def population_density(population: float | None, land_area_sqmi: float | None) -> float | None:
+    """Return people per square mile of land. None when population or area is missing or zero."""
+    if population is None or land_area_sqmi is None or land_area_sqmi <= 0:
+        return None
+    return population / land_area_sqmi
+
+
+def density_score(density: float | None) -> float | None:
+    """Return 100 from 6000 to 15000 per sq mi, 0 at 3000 or less and 22000 or more."""
+    if density is None:
+        return None
+    if density <= DENSITY_ZERO_LOW or density >= DENSITY_ZERO_HIGH:
+        return 0.0
+    if density < DENSITY_BEST_LOW:
+        return clamp(100 * (density - DENSITY_ZERO_LOW) / (DENSITY_BEST_LOW - DENSITY_ZERO_LOW))
+    if density <= DENSITY_BEST_HIGH:
+        return 100.0
+    return clamp(100 * (DENSITY_ZERO_HIGH - density) / (DENSITY_ZERO_HIGH - DENSITY_BEST_HIGH))
+
+
+def demographics_score(median_age: float | None, density: float | None) -> float | None:
+    """Equal-weight mean of the present age and density parts. None when both are None."""
+    parts: dict[str, float] = {}
+    age = age_score(median_age)
+    if age is not None:
+        parts["age"] = age
+    density_part = density_score(density)
+    if density_part is not None:
+        parts["density"] = density_part
+    if not parts:
+        return None
+    total_weight = sum(DEMOGRAPHICS_PART_WEIGHTS[key] for key in parts)
+    return sum(parts[key] * DEMOGRAPHICS_PART_WEIGHTS[key] for key in parts) / total_weight
+
+
 def crime_score(rate_per_100k: float) -> float:
-    return clamp(100 * (1 - rate_per_100k / CRIME_RATE_CEILING))
+    if rate_per_100k <= CRIME_RATE_PLATEAU:
+        return 100.0
+    span = CRIME_RATE_CEILING - CRIME_RATE_PLATEAU
+    return clamp(100 * (CRIME_RATE_CEILING - rate_per_100k) / span)
 
 
 def property_crime_score(rate_per_100k: float) -> float:
-    return clamp(100 * (1 - rate_per_100k / PROPERTY_CRIME_RATE_CEILING))
+    if rate_per_100k <= PROPERTY_CRIME_RATE_PLATEAU:
+        return 100.0
+    span = PROPERTY_CRIME_RATE_CEILING - PROPERTY_CRIME_RATE_PLATEAU
+    return clamp(100 * (PROPERTY_CRIME_RATE_CEILING - rate_per_100k) / span)
 
 
 def rent_score(rent: float, rent_cap: float, zero_rent: float | None = None) -> float:
@@ -61,8 +140,8 @@ def coast_score(distance_km: float) -> float:
 
 
 def cost_of_living_score(index: float) -> float:
-    """Return 100 at an index of 80 or less, 50 at 100, and 0 at 120 or more."""
-    return clamp(100 * (120 - index) / 40)
+    """Return 100 at an index of 80 or less and 0 at 200 or more."""
+    return clamp(100 * (200 - index) / 120)
 
 
 def internet_score(
@@ -90,7 +169,7 @@ def internet_score(
 
 
 def amenity_score(counts: dict[str, int]) -> float:
-    """Equal-weight mean of the six category sub-scores. Higher is better."""
+    """Equal-weight mean of the twelve category sub-scores. Higher is better."""
     total = 0.0
     for category, target in AMENITY_TARGETS.items():
         total += min(1.0, (counts.get(category) or 0) / target) * 100
@@ -132,14 +211,15 @@ def commutability_score(
 def well_roundedness_score(
     scores: dict[str, float | None], weights: dict[str, float] | None = None
 ) -> float | None:
-    """Return the lowest score among the present metrics with a positive weight."""
+    """Return the lowest score among the weighted metrics. A missing value counts as 0."""
     weights = weights or DEFAULT_WEIGHTS
-    values = [
-        value
-        for key, value in scores.items()
-        if key != "well_roundedness" and value is not None and weights.get(key, 0) > 0
+    keys = [
+        key for key, weight in weights.items() if key != "well_roundedness" and weight > 0
     ]
-    return min(values) if values else None
+    if not keys:
+        return None
+    values = [scores.get(key) if scores.get(key) is not None else 0.0 for key in keys]
+    return min(values)
 
 
 def total_score(scores: dict[str, float], weights: dict[str, float] | None = None) -> float:
@@ -148,10 +228,9 @@ def total_score(scores: dict[str, float], weights: dict[str, float] | None = Non
 
 
 def available_total(scores: dict[str, float | None], weights: dict[str, float] | None = None) -> float:
-    """Weighted mean over the metrics that have a value. Weights are renormalized."""
+    """Weighted sum over the metrics. A missing value counts as 0."""
     weights = weights or DEFAULT_WEIGHTS
-    present = {k: v for k, v in scores.items() if v is not None}
-    total_weight = sum(weights[k] for k in present)
-    if total_weight == 0:
-        return 0.0
-    return sum(present[k] * weights[k] for k in present) / total_weight
+    return sum(
+        (scores.get(key) if scores.get(key) is not None else 0.0) * weights[key]
+        for key in weights
+    )

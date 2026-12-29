@@ -8,8 +8,10 @@ PITTSBURGH = {
     "name": "Pittsburgh city, Pennsylvania",
     "state": "PA",
     "population": 300000,
+    "land_area_sqmi": 25.0,
     "median_rent": 1200.0,
     "median_income": 60000.0,
+    "median_age": 32.5,
     "lat": 40.44,
     "lon": -80.0,
     "nat_walk_ind": 16.3,
@@ -24,6 +26,12 @@ PITTSBURGH = {
     "fitness": 2,
     "parks": 2,
     "entertainment": 2,
+    "nightlife": 3,
+    "social": 2,
+    "music": 1,
+    "gaming": 1,
+    "tech": 1,
+    "nerd": 1,
     "essentials": 5,
     "grocery_walk_m": 400.0,
     "pharmacy_walk_m": 400.0,
@@ -49,10 +57,10 @@ class CliTests(unittest.TestCase):
         self.assertEqual(set(rows[0].keys()), set(COLUMNS))
         r = rows[0]
         self.assertAlmostEqual(r["walkability_score"], (16.3 - 1) / 19 * 100, places=1)
-        self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
-        self.assertAlmostEqual(r["property_crime_score"], 75.0, places=1)
+        self.assertAlmostEqual(r["crime_score"], 100.0, places=1)
+        self.assertAlmostEqual(r["property_crime_score"], 100.0, places=1)
         self.assertAlmostEqual(r["rent_score"], 66.3, places=1)
-        self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
+        self.assertAlmostEqual(r["cost_of_living_score"], 85.0, places=1)
         self.assertAlmostEqual(r["amenities_score"], 100.0, places=1)
         self.assertAlmostEqual(r["commutability_score"], 100.0, places=1)
         expected_internet = (
@@ -62,17 +70,18 @@ class CliTests(unittest.TestCase):
             + 0.15 * (100 * math.log10(501) / math.log10(1001))
         )
         self.assertAlmostEqual(r["internet_score"], expected_internet, places=1)
-        self.assertAlmostEqual(r["well_roundedness_score"], 55.0, places=1)
+        self.assertAlmostEqual(r["well_roundedness_score"], 66.3, places=1)
         expected = (
-            0.5 * r["well_roundedness_score"]
-            + 0.020576 * r["walkability_score"]
-            + 0.026749 * r["amenities_score"]
-            + 0.080247 * r["commutability_score"]
-            + 0.080247 * r["cost_of_living_score"]
-            + 0.061728 * r["internet_score"]
-            + 0.088477 * r["crime_score"]
-            + 0.088477 * r["property_crime_score"]
-            + 0.053498 * r["rent_score"]
+            0.20 * r["well_roundedness_score"]
+            + 0.0125 * r["walkability_score"]
+            + 0.0125 * r["amenities_score"]
+            + 0.05 * r["commutability_score"]
+            + 0.20 * r["cost_of_living_score"]
+            + 0.0125 * r["internet_score"]
+            + 0.0125 * r["demographics_score"]
+            + 0.20 * r["crime_score"]
+            + 0.10 * r["property_crime_score"]
+            + 0.20 * r["rent_score"]
         )
         self.assertAlmostEqual(r["total_score"], round(expected, 2), places=1)
         self.assertFalse(r["partial"])
@@ -82,8 +91,9 @@ class CliTests(unittest.TestCase):
 
         rows = build_rank_rows([dict(PITTSBURGH, fmr_1br=600.0)], wage=20, hours=40, rent_share=0.30)
         r = rows[0]
-        self.assertAlmostEqual(r["well_roundedness_score"], r["cost_of_living_score"], places=1)
-        self.assertAlmostEqual(r["cost_of_living_score"], 55.0, places=1)
+        self.assertAlmostEqual(r["well_roundedness_score"], r["walkability_score"], places=1)
+        self.assertAlmostEqual(r["cost_of_living_score"], 85.0, places=1)
+        self.assertAlmostEqual(r["well_roundedness_score"], 80.5, places=1)
 
     def test_rank_default_wage_is_twenty(self):
         import contextlib
@@ -385,7 +395,7 @@ class CliTests(unittest.TestCase):
             self.assertIsNone(row["latency_ms"])
             conn.close()
 
-    def test_rank_keeps_row_with_missing_crime_and_renormalizes(self):
+    def test_rank_keeps_row_with_missing_crime_and_scores_zero(self):
         from tool.cli import build_rank_rows
 
         place = dict(
@@ -672,7 +682,7 @@ class CliTests(unittest.TestCase):
                 code = cli.main(["rent", "--states", "PA", "--db", str(db), "--min-pop", "0", "--dry-run"])
             self.assertEqual(code, 0)
             self.assertIn("4219576 Dormont borough, Pennsylvania -> Dormont, PA", out.getvalue())
-            self.assertIn("plan: 1 places, skipped 0, max 4 results, estimate $0.0036", out.getvalue())
+            self.assertIn("plan: 1 places, skipped 0, max 8 results, estimate $0.0072", out.getvalue())
 
     def test_rent_command_fetches_writes_rows_and_logs(self):
         import tempfile
@@ -1273,7 +1283,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(r["crime_web_rate"], 80.0)
         self.assertEqual(r["crime_web_url"], "https://x")
         self.assertEqual(r["crime_months_reported"], 12)
-        self.assertAlmostEqual(r["crime_score"], 68.0, places=1)
+        self.assertAlmostEqual(r["crime_score"], 100.0, places=1)
         self.assertEqual(r["crime_flag"], "ok")
 
     def test_rank_falls_back_to_fbi_crime_and_sets_flags(self):
@@ -1288,7 +1298,7 @@ class CliTests(unittest.TestCase):
         )
         r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
         self.assertEqual(r["crime_source"], "fbi")
-        self.assertAlmostEqual(r["crime_score"], 60.0, places=1)
+        self.assertAlmostEqual(r["crime_score"], 100.0, places=1)
         self.assertEqual(r["crime_flag"], "partial_months+partial_population")
 
     def test_rank_uses_web_property_rate_and_flag_variants(self):
@@ -1305,7 +1315,7 @@ class CliTests(unittest.TestCase):
         r = build_rank_rows([place], wage=20, hours=40, rent_share=0.30)[0]
         self.assertEqual(r["property_crime_source"], "web")
         self.assertEqual(r["property_rate"], 900.0)
-        self.assertAlmostEqual(r["property_crime_score"], 43.8, places=1)
+        self.assertAlmostEqual(r["property_crime_score"], 83.3, places=1)
         self.assertEqual(r["property_crime_flag"], "ok")
         place = dict(PITTSBURGH, property_rate=500.0, property_months_reported=6,
                      property_participated_population=200000,
@@ -1688,9 +1698,9 @@ class CliTests(unittest.TestCase):
             },
         ]
         gazetteer = {
-            "1000100": (39.0, -75.5),
-            "1000200": (39.1, -75.6),
-            "1000300": (39.2, -75.7),
+            "1000100": (39.0, -75.5, 2.0),
+            "1000200": (39.1, -75.6, 2.0),
+            "1000300": (39.2, -75.7, 1.5),
         }
         agencies = [
             {
@@ -1828,7 +1838,7 @@ class CliTests(unittest.TestCase):
                 "median_rent": 950.0, "median_income": 50000.0,
             },
         ]
-        gazetteer = {"1000100": (39.0, -75.5), "1000200": (39.1, -75.6)}
+        gazetteer = {"1000100": (39.0, -75.5, 2.0), "1000200": (39.1, -75.6, 2.0)}
         agencies = [
             {
                 "ori": "DE0010100", "agency_name": "Alpha Police Department",

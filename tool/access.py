@@ -30,12 +30,35 @@ CELL_M = GRID_DEG * 111_195.0
 ESSENTIAL_AMENITIES = frozenset(
     {"bank", "post_office", "library", "clinic", "doctors", "laundry", "dry_cleaning"}
 )
-FOOD_DRINK_AMENITIES = frozenset({"restaurant", "fast_food", "bar", "pub", "ice_cream", "food_court"})
+FOOD_DRINK_AMENITIES = frozenset({"restaurant", "fast_food", "ice_cream", "food_court"})
+NIGHTLIFE_AMENITIES = frozenset({"bar", "pub", "nightclub"})
+SOCIAL_AMENITIES = frozenset(
+    {"community_centre", "conference_centre", "events_venue", "social_centre", "exhibition_centre"}
+)
 GROCERY_SHOPS = frozenset(
     {"supermarket", "grocery", "greengrocer", "convenience", "butcher", "bakery", "deli", "farm"}
 )
-ENTERTAINMENT_AMENITIES = frozenset({"cinema", "theatre", "nightclub", "arts_centre"})
-CATEGORY_TOKENS = ("coffee", "food_drink", "shops", "fitness", "parks", "entertainment")
+ENTERTAINMENT_AMENITIES = frozenset({"cinema", "theatre", "arts_centre"})
+MUSIC_SHOPS = frozenset({"music", "musical_instrument"})
+MUSIC_AMENITIES = frozenset({"music_school", "music_venue"})
+GAMING_SHOPS = frozenset({"video_games", "games"})
+GAMING_LEISURE = frozenset({"amusement_arcade", "escape_game"})
+TECH_SHOPS = frozenset({"electronics", "computer"})
+NERD_SHOPS = frozenset({"books", "comics", "anime", "hobby", "model", "art"})
+CATEGORY_TOKENS = (
+    "coffee",
+    "food_drink",
+    "shops",
+    "fitness",
+    "parks",
+    "entertainment",
+    "nightlife",
+    "social",
+    "music",
+    "gaming",
+    "tech",
+    "nerd",
+)
 
 
 def classify(tags: dict[str, str]) -> set[str]:
@@ -47,6 +70,10 @@ def classify(tags: dict[str, str]) -> set[str]:
         return {"coffee"}
     if amenity in FOOD_DRINK_AMENITIES:
         return {"food_drink"}
+    if amenity in NIGHTLIFE_AMENITIES:
+        return {"nightlife"}
+    if amenity in SOCIAL_AMENITIES or leisure == "community_centre":
+        return {"social"}
     if shop in GROCERY_SHOPS:
         return {"grocery"}
     if amenity == "pharmacy" or tags.get("healthcare") == "pharmacy":
@@ -61,6 +88,19 @@ def classify(tags: dict[str, str]) -> set[str]:
         return {"parks"}
     if amenity in ENTERTAINMENT_AMENITIES or tags.get("tourism") == "museum":
         return {"entertainment"}
+    if shop in MUSIC_SHOPS or amenity in MUSIC_AMENITIES:
+        return {"music"}
+    if shop in GAMING_SHOPS or leisure in GAMING_LEISURE:
+        return {"gaming"}
+    if (
+        shop in TECH_SHOPS
+        or tags.get("craft") == "electronics_repair"
+        or tags.get("office") == "coworking"
+        or amenity == "coworking_space"
+    ):
+        return {"tech"}
+    if shop in NERD_SHOPS or amenity == "public_bookcase":
+        return {"nerd"}
     if (
         tags.get("highway") == "bus_stop"
         or tags.get("railway") in {"station", "tram_stop"}
