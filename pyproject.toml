@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "location-moving"
+version = "0.1.0"
+description = "Fetch public US place data, score places, and write a ranked shortlist."
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dependencies = [
+    "requests>=2.28",
+    "pyarrow>=12.0",
+    "pyosmium>=3.6",
+]
+
+[project.scripts]
+places = "tool.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tool*"]

@@ -1,0 +1,224 @@
+# Location Moving
+
+Location Moving is a local command line tool. It fetches public US place data into one SQLite file. It scores each place on rent, crime, cost of living, internet, amenities, walkability, demographics, and well-roundedness. It writes a ranked shortlist as a table or a CSV file.
+
+Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
+
+## Requirements
+
+- Python 3.11 or later.
+- Network access for data downloads.
+- Free API keys for some sources. See the key list below.
+- The `pi` CLI only for the optional `pi` crime lookup provider. The default setup does not need `pi`.
+
+## Install
+
+Run these commands from the repo root.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+The install adds a `places` command. You can also run the tool with `python3 -m tool`.
+
+You can install the dependencies only with `pip install -r requirements.txt`.
+
+## API Keys
+
+Copy `.env.example` to `.env`. Fill in your own values. The tool reads keys from the process environment and from `.env`. An environment variable overrides the same name in `.env`. Set `PLACES_ENV_FILE` to use a different key file path.
+
+Never commit `.env`. The repo ignores it.
+
+| Key | Used by | Required |
+| --- | --- | --- |
+| `CENSUS_API_KEY` | `fetch` | Yes |
+| `FBI_API_KEY` | `fetch`, `refresh-crime` | Yes |
+| `BEA_API_KEY` | `fetch` | Yes |
+| `HUDUSER_API_KEY` | `fetch` | No |
+| `FCC_API_USERNAME` | `internet` | No |
+| `FCC_API_HASH` | `internet` | No |
+| `APIFY_API_KEY` | `rent` | Yes for `rent` |
+
+The tool prints the signup URL when a required key is absent. It skips a source with a warning when an optional key is absent. It never prints a key value.
+
+Signup pages:
+
+- `CENSUS_API_KEY`: https://api.census.gov/data/key_signup.html
+- `FBI_API_KEY`: https://api.data.gov/signup/
+- `BEA_API_KEY`: https://apps.bea.gov/api/signup/
+- `HUDUSER_API_KEY`: https://www.huduser.gov/hudapi/public/register?comingfrom=1
+- `FCC_API_USERNAME` and `FCC_API_HASH`: https://broadbandmap.fcc.gov/login
+- `APIFY_API_KEY`: https://console.apify.com/settings/integrations
+
+## Data Downloads
+
+The tool downloads source data when you run a fetch command. It keeps generated data in ignored local paths.
+
+- `fetch` writes `data/places.sqlite`. It also writes `data/gazetteer.csv` and `data/list1_2023.xlsx` on first use.
+- `access` downloads `data/osm/<state>-latest.osm.pbf` when the file is absent.
+- `internet` downloads `data/ookla/<date>_performance_fixed_tiles.parquet` when the file is absent.
+- `rent` fetches Zillow listings through Apify and writes `data/places.sqlite`.
+- `verify-crime` writes lookup results to `data/places.sqlite`.
+- `rank` and `show` read only `data/places.sqlite`. They do not download data.
+
+All these paths are local caches. The repo ignores them. You can remove a cache file to force a new download.
+
+## Usage
+
+Run the steps in this order for a new area.
+
+```sh
+python3 -m tool fetch --states GA,PA
+python3 -m tool access --states GA,PA
+python3 -m tool internet --states GA,PA
+python3 -m tool rent --states GA,PA --top 100 --dry-run
+python3 -m tool rent --states GA,PA --top 100
+python3 -m tool verify-crime --states GA,PA --top 100 --dry-run
+python3 -m tool verify-crime --states GA,PA --top 100
+python3 -m tool rank --states GA,PA --wage 20 --hours 40 --rent-share 0.30 --out reports/shortlist.csv
+```
+
+Other commands:
+
+```sh
+python3 -m tool refresh-crime --states GA,PA --year 2024
+python3 -m tool show "Pittsburgh city, Pennsylvania"
+python3 -m tool rank --help
+```
+
+The default rent cap is 30% of gross pay. For $20 per hour at 40 hours per week, the cap is $1,040 per month. Use `--wage`, `--hours`, and `--rent-share` to change it.
+
+The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It keeps rows with a missing rent value.
+
+## Configuration
+
+The tool has default weights and scoring thresholds. To change them, copy `config.example.toml` to `config.toml`. The tool loads `config.toml` from the repo root when it exists. You can also pass a path with `--config PATH` to `rank`, `rent`, or `verify-crime`.
+
+The `[weights]` table sets the weight of each metric. Set a weight to 0 to remove that metric. A removed metric does not add to the total score. It also does not count in well-roundedness. This example removes walkability:
+
+```toml
+[weights]
+walkability = 0
+```
+
+The default weights are:
+
+| Metric | Weight |
+| --- | --- |
+| `well_roundedness` | 0.20 |
+| `rent` | 0.20 |
+| `crime` | 0.20 |
+| `property_crime` | 0.10 |
+| `cost_of_living` | 0.20 |
+| `commutability` | 0.05 |
+| `internet` | 0.0125 |
+| `amenities` | 0.0125 |
+| `demographics` | 0.0125 |
+| `walkability` | 0.0125 |
+
+The `[scoring]` table sets crime ramps, property crime ramps, the rent zero share, and the age and density ramps. The `[amenities]` table sets the count target for each amenity category. See `config.example.toml` for each value and its default.
+
+Well-roundedness is the lowest score among the metrics with a weight above zero. A missing metric counts as 0. The tool marks a row as `partial` when an active metric has no data.
+
+## Crime Lookup Providers
+
+`verify-crime` uses a pluggable provider. The default provider is `file`. It does not need `pi` or a web tool.
+
+Set the provider in the `[crime_web]` section of your config file. You can also override it on the command line with `--provider`, `--lookup-file`, `--command`, `--pi`, and `--timeout`.
+
+| Provider | Behavior |
+| --- | --- |
+| `file` | Read crime rates from a local JSON or CSV file. This is the default. |
+| `command` | Run your command template. The command must print one JSON object. |
+| `pi` | Run the `pi` CLI with web tools. This adapter is optional. |
+| `none` | Disable crime lookup. `verify-crime` prints a message and exits with status 0. |
+
+The default file path is `data/crime_lookup.json`. When the file is absent, `verify-crime` prints a message and exits with status 0. The repo ignores this path.
+
+The file provider accepts a JSON list, a JSON object with a `records` list, a JSON object keyed by geoid, or a CSV file. Each record uses the same field names as the result JSON. These fields are optional:
+
+- `geoid`, `year`, `name`, and `state` select the place.
+- `violent_crimes`, `violent_population`, `violent_rate_per_100k`, `violent_scope`, `violent_source_name`, and `violent_source_url`.
+- `property_crimes`, `property_population`, `property_rate_per_100k`, `property_scope`, `property_source_name`, and `property_source_url`.
+- `notes`.
+
+The tool computes a rate from the count and population when both are positive. It accepts `rate_per_100k`, `population`, `scope`, `source_name`, and `source_url` as aliases for the violent fields.
+
+Example JSON record:
+
+```json
+[
+  {
+    "geoid": "4219576",
+    "year": "2024",
+    "violent_crimes": 8,
+    "violent_population": 8000,
+    "property_rate_per_100k": 500.0,
+    "violent_scope": "city",
+    "violent_source_name": "Local police annual report",
+    "violent_source_url": "https://example.gov/report.pdf"
+  }
+]
+```
+
+A command provider template uses these placeholders: `{geoid}`, `{name}`, `{state}`, `{year}`, `{fbi_violent}`, `{fbi_property}`, and `{prompt}`. The tool does not run the command through a shell.
+
+```toml
+[crime_web]
+provider = "command"
+command = ["python3", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
+timeout = 180
+```
+
+For the `pi` adapter, set `provider = "pi"`. Set `pi_path` if the `pi` binary is not on `PATH`.
+
+## Scoring
+
+Each metric gives a score from 0 to 100. A higher score is better. The total score is the weighted sum of the active metrics.
+
+- Rent: 100 at or below the rent cap. It falls to 0 at the rent zero share of monthly wage.
+- Violent crime: 100 at or below the plateau rate. It falls to 0 at the ceiling rate.
+- Property crime: 100 at or below the plateau rate. It falls to 0 at the ceiling rate.
+- Cost of living: 100 at a BEA index of 80 or less. It falls to 0 at 200 or more.
+- Commutability: a weighted mean of grocery, pharmacy, essentials, transit walk time, and transit frequency.
+- Internet: a weighted mean of wired share, fast share, latency, and test count.
+- Amenities: the mean of twelve category counts against their target counts.
+- Demographics: the mean of the age score and population density score.
+- Walkability: the EPA National Walkability Index from 1 to 20.
+- Well-roundedness: the lowest score among the active metrics.
+
+See `docs/design.md` for the full formula of each metric.
+
+## Data Sources
+
+| Source | Command | Key | Download |
+| --- | --- | --- | --- |
+| Census ACS place data | `fetch` | `CENSUS_API_KEY` | Census API |
+| Census Gazetteer centroids | `fetch` | None | On first `fetch` |
+| Census CBSA delineation | `fetch` | None | On first `fetch` |
+| FBI Crime Data Explorer | `fetch`, `refresh-crime` | `FBI_API_KEY` | FBI API |
+| BEA Regional Price Parities | `fetch` | `BEA_API_KEY` | BEA API |
+| HUD Fair Market Rents | `fetch` | `HUDUSER_API_KEY` | HUD API |
+| EPA Walkability Index | `fetch` | None | EPA ArcGIS API |
+| Census Geocoder | `fetch` | None | Census API |
+| OpenStreetMap extracts | `access` | None | Geofabrik on demand |
+| FCC Broadband Data Collection | `internet` | `FCC_API_USERNAME`, `FCC_API_HASH` | FCC API |
+| Ookla Open Data tiles | `internet` | None | Ookla S3 on demand |
+| Zillow asking rents | `rent` | `APIFY_API_KEY` | Apify actor |
+| Crime web lookup | `verify-crime` | Provider config | Local file, command, or optional `pi` |
+
+## Tests
+
+Run the unit tests from the repo root.
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+The tests use fake HTTP functions and temporary files. They do not call live APIs or need API keys.
+
+## License
+
+MIT. See `LICENSE`.
