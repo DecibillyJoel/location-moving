@@ -11,23 +11,44 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - Free API keys for some sources. See the key list below.
 - The `pi` CLI only for the optional `pi` crime lookup provider. The default setup does not need `pi`.
 
-## Install
+## Quick Start (Venv)
 
-Run these commands from the repo root.
+The default setup uses a project-local `.venv`. Run the bootstrap script from the repo root.
+
+Linux or macOS:
+
+```sh
+./scripts/bootstrap.sh
+. .venv/bin/activate
+cp .env.example .env
+```
+
+Windows PowerShell:
+
+```powershell
+.\scripts\bootstrap.ps1
+. .venv\Scripts\Activate.ps1
+Copy-Item .env.example .env
+```
+
+Fill `.env` with your API keys. Then run the commands in the Usage section.
+
+The bootstrap creates `.venv`, installs the pinned dependencies from `requirements.txt`, and installs the package in editable mode. It does not change the pinned dependency versions.
+
+The install adds a `places` command. You can also run the tool with `python -m tool`.
+
+Manual setup without the bootstrap script:
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e .
+python -m pip install -r requirements.txt
+python -m pip install --no-deps -e .
 ```
 
-The install adds a `places` command. You can also run the tool with `python3 -m tool`.
+## Optional: Container
 
-You can install the dependencies only with `pip install -r requirements.txt`.
-
-## Container
-
-The repo includes a `Containerfile` for Docker or Podman. The image installs the pinned dependencies and runs `places` as a non-root user. It stores no keys.
+The `Containerfile` is an optional path for Docker or Podman. The default path is the project-local `.venv`. The image installs the pinned dependencies and runs `places` as a non-root user. It stores no keys.
 
 Build and run it from the repo root:
 
@@ -35,6 +56,8 @@ Build and run it from the repo root:
 docker build -t location-moving -f Containerfile .
 docker run --rm -v "$PWD/data:/work/data" -v "$PWD/reports:/work/reports" location-moving --help
 ```
+
+In Windows PowerShell, use `${PWD}` in the mount paths. For example, `-v "${PWD}/data:/work/data"`.
 
 The image sets `PLACES_HOME=/work`. Mount `data/` and `reports/` to keep the cache and reports on the host. Mount a config file at `/work/config.toml`. Pass keys with `--env-file .env` at run time. Do not put keys in the image.
 
