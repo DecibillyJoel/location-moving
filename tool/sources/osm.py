@@ -100,13 +100,30 @@ class _Collect(osmium.SimpleHandler):
             self.pois.append({"tokens": tokens, "lat": lat, "lon": lon, "way_nodes": nodes})
 
 
+def _check_pbf_header(path: Path) -> None:
+    if path.suffix.lower() != ".pbf":
+        return
+    with path.open("rb") as handle:
+        size_bytes = handle.read(4)
+        if len(size_bytes) != 4:
+            raise ValueError("PBF header missing")
+        size = int.from_bytes(size_bytes, "big")
+        if size <= 0 or size > 64 * 1024:
+            raise ValueError("PBF header size is invalid")
+        header = handle.read(size)
+        if len(header) != size or b"OSMHeader" not in header:
+            raise ValueError("PBF header is invalid")
+
+
 def load_extract(path: Path) -> tuple[list[dict], list[dict]]:
     handler = _Collect()
+    path = Path(path)
     try:
+        _check_pbf_header(path)
         handler.apply_file(str(path), locations=True)
     except Exception as exc:
         raise RuntimeError(
-            f"OSM extract unreadable: {Path(path).name}. Delete the file and run access again."
+            f"OSM extract unreadable: {path.name}. Delete the file and run access again."
         ) from exc
     return handler.ways, handler.pois
 

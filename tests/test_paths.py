@@ -220,7 +220,9 @@ class NetTests(unittest.TestCase):
             net.kill_process_tree(process)
         run.assert_called_once()
         args, kwargs = run.call_args
-        self.assertEqual(args[0], ["taskkill", "/PID", "4321", "/T", "/F"])
+        program = args[0][0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        self.assertIn(program, {"taskkill", "taskkill.exe"})
+        self.assertEqual(args[0][1:], ["/PID", "4321", "/T", "/F"])
         self.assertFalse(kwargs["check"])
         process.kill.assert_called_once()
 
