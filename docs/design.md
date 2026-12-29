@@ -2,7 +2,7 @@
 
 ## Intent
 
-The tool ranks US places for one renter. The renter wants low rent, high walkability, and low crime. Every rank must show the numbers and their sources.
+The tool ranks US places for relocation criteria. It targets low rent, high walkability, and low crime. Every rank must show the numbers and their sources.
 
 Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
@@ -28,12 +28,11 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 - A test must not call a live API. Tests pass a fake HTTP function.
 - The tool caches each source in SQLite with a fetch date.
 
-## User decisions
+## Design decisions
 
-- States: GA and PA first. Add other states by flag later.
-- Budget: one renter, $20 per hour at 40 hours per week. Default rent cap is 30% of gross pay ($1,040 per month).
-- No commute anchor. The job is remote.
-- Move date: open.
+The default wage is $20 per hour at 40 hours per week. The default rent cap is 30% of gross pay.
+
+- No commute anchor.
 - Amenities and commutability come from OpenStreetMap extracts plus EPA transit fields. Commutability carries more weight than walkability.
 - Rent and cost of living are separate metrics.
 - Rent uses the Zillow 1-bedroom asking rent when it is present. Otherwise it uses the HUD 1-bedroom county Fair Market Rent. ACS median gross rent stays as a reference column.
@@ -127,7 +126,7 @@ Each metric gives a score from 0 to 100. Higher is better.
 - Only the top `--top` ranked places get Zillow data. The default is 100 places. A place outside the list uses the HUD Fair Market Rent.
 - The Zillow search uses the city name. Two places with the same short name in one state share one search.
 - The Zillow cache has a default max age of 7 days. `rent --refresh` gets the place again.
-- Zillow Terms of Use §5 bans automated collection. The user accepted this risk. The tool calls an Apify-hosted actor, not a scraper on this machine.
+- Zillow Terms of Use §5 bans automated collection. The tool calls an Apify-hosted actor.
 - BEA metro price levels cover metro areas only. A nonmetropolitan place gets the state nonmetropolitan portion, or the state value when the portion is missing.
 - The BEA index leaves out rents and taxes. The tool adds no tax rate.
 - The BEA index is a mean of three components. It does not measure price change over time.
