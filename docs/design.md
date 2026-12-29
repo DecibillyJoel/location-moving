@@ -22,7 +22,7 @@ Supported states: CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, VA.
 
 ## Constraints
 
-- Python 3.11 or later. The standard library, `requests`, `pyosmium`, and `pyarrow`.
+- Python 3.11 or later. The standard library, `requests`, `osmium` (pyosmium), and `pyarrow`.
 - Keys come from the process environment or the project `.env` file as `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, `FCC_API_HASH`, and `APIFY_API_KEY`.
 - The tool reads keys from the environment. It never prints them.
 - A test must not call a live API. Tests pass a fake HTTP function.
