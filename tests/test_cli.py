@@ -532,7 +532,7 @@ class CliTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as d:
             conn = store.connect(Path(d) / "t.sqlite")
-            with mock.patch.object(cli.hud, "fetch_state_fmr", return_value=[
+            with mock.patch.object(cli.keys, "require_key", return_value="KEY"), mock.patch.object(cli.hud, "fetch_state_fmr", return_value=[
                 {"county_fips": "42003", "state": "PA", "fmr_1br": 1146.0, "fmr_2br": 1389.0, "year": "2027"}
             ]), mock.patch.object(cli.cbsa, "fetch_counties", side_effect=__import__("requests").HTTPError("503 Server Error")), mock.patch.object(
                 cli.bea, "fetch_rpp_parts", return_value=[

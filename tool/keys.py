@@ -1,17 +1,17 @@
-"""Load API keys from the user's env file. Never print a key value."""
+"""Load API keys from the environment and a project-local env file. Never print a key value."""
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-DEFAULT_KEY_FILE = Path.home() / ".env"
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_KEY_FILE = ROOT / ".env"
 
 SIGNUP = {
     "CENSUS_API_KEY": "https://api.census.gov/data/key_signup.html",
     "BEA_API_KEY": "https://apps.bea.gov/api/signup/",
     "FBI_API_KEY": "https://api.data.gov/signup/",
     "HUDUSER_API_KEY": "https://www.huduser.gov/hudapi/public/register?comingfrom=1",
-    "WALKSCORE_API_KEY": "https://www.walkscore.com/professional/api-sign-up.php",
     "FCC_API_USERNAME": "https://broadbandmap.fcc.gov/login",
     "FCC_API_HASH": "https://broadbandmap.fcc.gov/login",
     "APIFY_API_KEY": "https://console.apify.com/settings/integrations",
@@ -20,6 +20,11 @@ SIGNUP = {
 
 class MissingKeyError(Exception):
     pass
+
+
+def default_key_file() -> Path:
+    override = os.environ.get("PLACES_ENV_FILE")
+    return Path(override) if override else DEFAULT_KEY_FILE
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -35,18 +40,22 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return out
 
 
-def load_keys(path: Path = DEFAULT_KEY_FILE) -> dict[str, str]:
-    keys = parse_env_file(path)
+def load_keys(path: Path | None = None) -> dict[str, str]:
+    env_path = Path(path) if path is not None else default_key_file()
+    keys = parse_env_file(env_path)
     for name in set(SIGNUP) | set(keys):
         if name in os.environ:
             keys[name] = os.environ[name]
     return keys
 
 
-def require_key(name: str, path: Path = DEFAULT_KEY_FILE) -> str:
-    keys = load_keys(path)
+def require_key(name: str, path: Path | None = None) -> str:
+    env_path = Path(path) if path is not None else default_key_file()
+    keys = load_keys(env_path)
     value = keys.get(name)
     if not value:
         site = SIGNUP.get(name, "the provider site")
-        raise MissingKeyError(f"{name} is not set. Get it at {site} and add it to {path}")
+        raise MissingKeyError(
+            f"{name} is not set. Get it at {site} and add it to {env_path} or set it in the environment"
+        )
     return value

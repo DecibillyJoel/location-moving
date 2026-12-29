@@ -389,8 +389,16 @@ def _crime_row(
 def cmd_fetch(args) -> int:
     conn = store.connect(Path(args.db))
     census_key = keys.require_key("CENSUS_API_KEY")
-    fbi_key = keys.require_key("FBI_API_KEY")
-    bea_key = keys.require_key("BEA_API_KEY")
+    try:
+        fbi_key = keys.require_key("FBI_API_KEY")
+    except keys.MissingKeyError as exc:
+        print(f"warning: FBI crime skipped: {exc}")
+        fbi_key = None
+    try:
+        bea_key = keys.require_key("BEA_API_KEY")
+    except keys.MissingKeyError as exc:
+        print(f"warning: BEA skipped: {exc}")
+        bea_key = None
     gazetteer = census.load_gazetteer(Path(args.gazetteer))
     today = date.today().isoformat()
 
@@ -410,7 +418,12 @@ def cmd_fetch(args) -> int:
 
         active = [p for p in place_rows if (p["population"] or 0) >= args.min_pop and p["lat"] is not None]
 
-        agencies = crime.fetch_agencies(state, fbi_key)
+        agencies = []
+        if fbi_key is not None:
+            try:
+                agencies = crime.fetch_agencies(state, fbi_key)
+            except Exception as exc:
+                print(f"warning: FBI crime skipped for {state}: {exc}")
 
         try:
             blocks = walkability.fetch_state_block_groups(fips)
@@ -444,11 +457,12 @@ def cmd_fetch(args) -> int:
                         "transit_freq": entry["transit_freq"],
                     }
                 )
-            agency = crime.match_agency(
-                place["name"], place["lat"], place["lon"], agencies, county_name=point.get("county_name")
-            )
-            if agency is not None:
-                matched.append((place, agency))
+            if fbi_key is not None:
+                agency = crime.match_agency(
+                    place["name"], place["lat"], place["lon"], agencies, county_name=point.get("county_name")
+                )
+                if agency is not None:
+                    matched.append((place, agency))
 
         agency_by_ori = {agency["ori"]: agency["agency_name"] for _, agency in matched}
         existing_by_geoid = {
@@ -458,16 +472,19 @@ def cmd_fetch(args) -> int:
                 (state,),
             ).fetchall()
         }
-        violent_rates = crime.fetch_violent_many(agency_by_ori, args.crime_year, fbi_key)
-        property_rates = crime.fetch_property_many(agency_by_ori, args.crime_year, fbi_key)
-        if len(violent_rates) < len(agency_by_ori):
-            print(
-                f"warning: {len(agency_by_ori) - len(violent_rates)} agencies failed to fetch for {state}"
-            )
-        if len(property_rates) < len(agency_by_ori):
-            print(
-                f"warning: {len(agency_by_ori) - len(property_rates)} property agencies failed to fetch for {state}"
-            )
+        violent_rates = {}
+        property_rates = {}
+        if agency_by_ori:
+            violent_rates = crime.fetch_violent_many(agency_by_ori, args.crime_year, fbi_key)
+            property_rates = crime.fetch_property_many(agency_by_ori, args.crime_year, fbi_key)
+            if len(violent_rates) < len(agency_by_ori):
+                print(
+                    f"warning: {len(agency_by_ori) - len(violent_rates)} agencies failed to fetch for {state}"
+                )
+            if len(property_rates) < len(agency_by_ori):
+                print(
+                    f"warning: {len(agency_by_ori) - len(property_rates)} property agencies failed to fetch for {state}"
+                )
 
         crime_rows = []
         for place, agency in matched:
@@ -491,14 +508,15 @@ def cmd_fetch(args) -> int:
             f"property {len(property_rates)} agencies"
         )
 
-    try:
-        rpp = bea.fetch_state_rpp(bea_key)
-    except RuntimeError as exc:
-        print(f"warning: BEA skipped: {exc}")
-    else:
-        store.upsert(conn, "bea_rpp", rpp, ("state",))
-        store.log_fetch(conn, "bea", "states", today)
-        print(f"bea: {len(rpp)} states")
+    if bea_key is not None:
+        try:
+            rpp = bea.fetch_state_rpp(bea_key)
+        except RuntimeError as exc:
+            print(f"warning: BEA skipped: {exc}")
+        else:
+            store.upsert(conn, "bea_rpp", rpp, ("state",))
+            store.log_fetch(conn, "bea", "states", today)
+            print(f"bea: {len(rpp)} states")
     _fetch_extra_sources(conn, _states(args.states), bea_key, Path(args.cbsa), today)
     return 0
 
@@ -526,14 +544,15 @@ def _fetch_extra_sources(conn, states, bea_key, cbsa_path, today):
         store.upsert(conn, "county_cbsa", rows, ("county_fips",))
         store.log_fetch(conn, "cbsa", "us", today)
         print(f"cbsa: {len(rows)} counties")
-    try:
-        rows = bea.fetch_rpp_parts(bea_key, list(census.STATE_FIPS.values()))
-    except Exception as exc:
-        print(f"warning: BEA RPP parts skipped: {exc}")
-    else:
-        store.upsert(conn, "rpp_parts", rows, ("level", "geo_fips"))
-        store.log_fetch(conn, "rpp_parts", "us", today)
-        print(f"rpp_parts: {len(rows)} rows")
+    if bea_key is not None:
+        try:
+            rows = bea.fetch_rpp_parts(bea_key, list(census.STATE_FIPS.values()))
+        except Exception as exc:
+            print(f"warning: BEA RPP parts skipped: {exc}")
+        else:
+            store.upsert(conn, "rpp_parts", rows, ("level", "geo_fips"))
+            store.log_fetch(conn, "rpp_parts", "us", today)
+            print(f"rpp_parts: {len(rows)} rows")
 
 
 def _clear_internet_columns(conn, state, columns):
