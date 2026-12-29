@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from tool import paths, score
+from tool.sources.crime_web import HARNESSES
 
 DEFAULT_CONFIG_FILE = paths.default_config_file()
 DEFAULT_CRIME_LOOKUP = paths.default_crime_lookup()
@@ -27,7 +28,7 @@ SCORING_FIELDS = (
     "density_best_high",
     "density_zero_high",
 )
-PROVIDER_MODES = ("file", "command", "pi", "none")
+PROVIDER_MODES = ("file", "command", *HARNESSES, "none")
 
 
 class ConfigError(RuntimeError):
@@ -129,7 +130,13 @@ def _crime_web(raw: Any, base: Path) -> dict[str, Any]:
         return settings
     if not isinstance(raw, dict):
         raise ConfigError("[crime_web] must be a table")
-    allowed = {"provider", "file", "command", "timeout", "pi_path"}
+    allowed = {
+        "provider",
+        "file",
+        "command",
+        "timeout",
+        *(f"{name}_path" for name in HARNESSES),
+    }
     for key in raw:
         if key not in allowed:
             raise ConfigError(f"unknown setting in [crime_web]: {key}")
@@ -158,11 +165,13 @@ def _crime_web(raw: Any, base: Path) -> dict[str, Any]:
         if timeout < 1 or timeout != int(timeout):
             raise ConfigError("crime_web.timeout must be an integer of one or more seconds")
         settings["timeout"] = int(timeout)
-    if "pi_path" in raw:
-        pi_path = raw["pi_path"]
-        if not isinstance(pi_path, str) or not pi_path:
-            raise ConfigError("crime_web.pi_path must be a string")
-        settings["pi_path"] = pi_path
+    for name in HARNESSES:
+        key = f"{name}_path"
+        if key in raw:
+            binary_path = raw[key]
+            if not isinstance(binary_path, str) or not binary_path:
+                raise ConfigError(f"crime_web.{key} must be a string")
+            settings[key] = binary_path
     if settings["provider"] == "command" and not settings["command"]:
         raise ConfigError("crime_web.command is required when provider is command")
     return settings

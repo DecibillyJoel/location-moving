@@ -10,7 +10,7 @@ Supported states: all 50 US states and DC.
 - Python 3.11 or later.
 - Network access for data downloads.
 - Free API keys for some sources. See the key list below.
-- The `pi` CLI only for the optional `pi` crime lookup provider. The default setup does not need `pi`.
+- An optional agent CLI for the optional agent crime lookup providers. The default setup does not need an agent CLI.
 
 ## Quick Start (Venv)
 
@@ -54,7 +54,7 @@ python -m pip install --no-deps -e .
 - Some Windows systems do not have a `python3` command. Use `python` or `py` on Windows.
 - If PowerShell blocks `Activate.ps1`, run `Set-ExecutionPolicy -Scope Process Bypass` in the same window.
 - Use the array form for the `command` crime provider. Windows command line quoting rules differ from POSIX shell quoting rules.
-- The tool resolves a `.cmd` or `.bat` shim on `PATH` before it starts a `command` or `pi` provider.
+- The tool resolves a `.cmd` or `.bat` shim on `PATH` before it starts a `command` or agent provider.
 - A `command` template must have a non-empty program name.
 - `pyarrow 27.0.0` has no Windows ARM64 wheel. Use x64 Python, WSL, or the container on Windows ARM64.
 
@@ -182,7 +182,7 @@ The ranked output keeps the FBI baseline rates in `violent_rate` and `property_r
 
 ## Crime Lookup Providers
 
-`verify-crime` uses a pluggable provider. The default provider is `file`. It does not need `pi` or a web tool.
+`verify-crime` uses a pluggable provider. The default provider is `file`. It does not need an agent CLI or a web tool.
 
 Set the provider in the `[crime_web]` section of your config file. You can also override it on the command line with `--provider`, `--lookup-file`, `--command`, `--pi`, and `--timeout`.
 
@@ -190,7 +190,7 @@ Set the provider in the `[crime_web]` section of your config file. You can also 
 | --- | --- |
 | `file` | Read crime rates from a local JSON or CSV file. This is the default. |
 | `command` | Run your command template. The command must print one JSON object. |
-| `pi` | Run the `pi` CLI with web tools. This adapter is optional. |
+| agent mode | Run the matching agent CLI: `pi`, `claude`, `codex`, `gemini`, `opencode`, `cursor`, `copilot`, `aider`, `goose`, `amp`, `kimi`, `qwen`, or `crush`. These adapters are optional. |
 | `none` | Disable crime lookup. `verify-crime` prints a message and exits with status 0. |
 
 The default file path is `data/crime_lookup.json`. When the file is absent, `verify-crime` prints a message and exits with status 0. The repo ignores this path.
@@ -230,9 +230,11 @@ command = ["python", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", 
 timeout = 180
 ```
 
-For the `pi` adapter, set `provider = "pi"`. Set `pi_path` if the `pi` binary is not on `PATH`.
+For an agent mode, set `provider` to the mode name. Set `<mode>_path` if the binary is not on `PATH`. For example, set `pi_path` for `pi` and `claude_path` for `claude`.
 
-The `command` and `pi` child processes keep your other environment variables. They do not receive the tool's data-source key variables: `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, `FCC_API_HASH`, and `APIFY_API_KEY`.
+An agent mode does not whitelist or configure tools. The instructions tell the model to use web access tools only. They also tell the model to return `{"error": "no web access tool available"}` when no web access tool is available. The tool stores that result with status `error` and the error text in `notes`.
+
+The `command` and agent child processes keep your other environment variables. They do not receive the tool's data-source key variables: `CENSUS_API_KEY`, `BEA_API_KEY`, `FBI_API_KEY`, `HUDUSER_API_KEY`, `FCC_API_USERNAME`, `FCC_API_HASH`, and `APIFY_API_KEY`.
 
 ## Scoring
 
@@ -267,7 +269,7 @@ See `docs/design.md` for the full formula of each metric.
 | FCC Broadband Data Collection | `internet` | `FCC_API_USERNAME`, `FCC_API_HASH` | FCC API |
 | Ookla Open Data tiles | `internet` | None | Ookla S3 on demand |
 | Zillow asking rents | `rent` | `APIFY_API_KEY` | Apify actor |
-| Crime web lookup | `verify-crime` | Provider config | Local file, command, or optional `pi` |
+| Crime web lookup | `verify-crime` | Provider config | Local file, command, or optional agent CLI |
 
 ## Tests
 

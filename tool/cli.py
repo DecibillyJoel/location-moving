@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument("--year", type=int, default=2024)
     p_verify.add_argument("--max-age", type=int, default=30)
     p_verify.add_argument("--timeout", type=int, default=None)
-    p_verify.add_argument("--provider", choices=("file", "command", "pi", "none"), default=None)
+    p_verify.add_argument("--provider", choices=config.PROVIDER_MODES, default=None)
     p_verify.add_argument("--lookup-file", default=None)
     p_verify.add_argument("--command", default=None)
     p_verify.add_argument("--pi", default=None)

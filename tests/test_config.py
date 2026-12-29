@@ -84,6 +84,24 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(config.ConfigError):
                 config.load_config(path)
 
+    def test_agent_provider_modes_and_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write(
+                d,
+                '[crime_web]\nprovider = "claude"\nclaude_path = "/opt/claude"\n',
+            )
+            cfg = config.load_config(path)
+        self.assertEqual(cfg.crime_web["provider"], "claude")
+        self.assertEqual(cfg.crime_web["claude_path"], "/opt/claude")
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write(d, '[crime_web]\nprovider = "unknown"\n')
+            with self.assertRaises(config.ConfigError):
+                config.load_config(path)
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write(d, '[crime_web]\npi_path = ""\n')
+            with self.assertRaises(config.ConfigError):
+                config.load_config(path)
+
     def test_unknown_amenity_raises(self):
         with tempfile.TemporaryDirectory() as d:
             path = self._write(d, "[amenities]\ncafes = 3\n")

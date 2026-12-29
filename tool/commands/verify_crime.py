@@ -71,8 +71,8 @@ def cmd_verify_crime(args) -> int:
         if provider.mode == "file" and not provider.path.exists():
             print(f"crime web: lookup file not found: {provider.path}")
             return 0
-        if provider.mode == "pi" and shutil.which(provider.pi_path) is None:
-            raise RuntimeError(f"pi binary not found: {provider.pi_path}")
+        if isinstance(provider, crime_web.AgentProvider) and shutil.which(provider.binary) is None:
+            raise RuntimeError(f"{provider.mode} binary not found: {provider.binary}")
 
         def fetch(place):
             return provider.lookup(
