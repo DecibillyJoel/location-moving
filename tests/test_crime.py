@@ -343,3 +343,42 @@ class UnreportedCrimeTests(unittest.TestCase):
         )
         self.assertEqual(got["violent_crimes"], 0)
         self.assertEqual(got["violent_rate"], 0.0)
+
+class CrimeHardeningTests(unittest.TestCase):
+    def test_fetch_offenses_many_does_not_retry_permanent_4xx(self):
+        calls = []
+
+        def http(*a, **k):
+            calls.append(1)
+            return StatusResponse(400, {})
+
+        got = crime.fetch_offenses_many(
+            {"ORI1": "Agency PD"}, 2024, "KEY", http=http, workers=1, rounds=3
+        )
+        self.assertEqual(got, {})
+        self.assertEqual(len(calls), 1)
+
+    def test_fetch_offenses_rejects_bool_population_and_non_finite_counts(self):
+        payload = {
+            "offenses": {
+                "actuals": {
+                    "Agency PD Offenses": {
+                        "01-2024": None,
+                        "02-2024": "bad",
+                        "03-2024": True,
+                        "04-2024": float("nan"),
+                        "05-2024": -3,
+                    }
+                }
+            },
+            "populations": {
+                "population": {"Agency PD": {"01-2024": True, "02-2024": float("inf")}}
+            },
+        }
+        got = crime.fetch_violent(
+            "ORI1", "Agency PD", 2024, "KEY", http=lambda *a, **k: FakeResponse(payload)
+        )
+        self.assertIsNone(got["violent_crimes"])
+        self.assertIsNone(got["violent_rate"])
+        self.assertEqual(got["agency_population"], 0)
+        self.assertEqual(got["months_reported"], 0)

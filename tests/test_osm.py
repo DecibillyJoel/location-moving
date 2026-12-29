@@ -100,3 +100,27 @@ class OsmTests(unittest.TestCase):
         self.assertAlmostEqual(row["grocery_walk_m"], 222.39, places=1)
         self.assertIsNone(row["pharmacy_walk_m"])
         self.assertIsNone(row["transit_walk_m"])
+
+    def test_download_extract_error_is_clean_and_removes_part(self):
+        class FailResponse:
+            def __init__(self):
+                self.closed = False
+                self.status_code = 200
+
+            def raise_for_status(self):
+                raise RuntimeError("500 for https://download.geofabrik.de/secret")
+
+            def close(self):
+                self.closed = True
+
+        response = FailResponse()
+
+        def http(url, stream=True, timeout=None):
+            return response
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError) as ctx:
+                osm.download_extract("DE", Path(d), http=http)
+            self.assertNotIn("https://", str(ctx.exception))
+            self.assertTrue(response.closed)
+            self.assertEqual(list(Path(d).iterdir()), [])

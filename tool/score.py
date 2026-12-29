@@ -74,8 +74,21 @@ class ScoreParams:
     )
 
 
+def _finite(value) -> float | None:
+    """Return a finite float, or None for booleans, non-numbers, NaN, and infinity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return number
+
+
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
-    return max(lo, min(hi, value))
+    number = _finite(value)
+    if number is None:
+        return lo
+    return max(lo, min(hi, number))
 
 
 def rent_cap_for(wage: float, hours: float = 40, share: float = 0.30) -> float:
@@ -83,42 +96,49 @@ def rent_cap_for(wage: float, hours: float = 40, share: float = 0.30) -> float:
 
 
 def walkability_score(nat_walk_ind: float) -> float:
-    return clamp((nat_walk_ind - 1) / 19 * 100)
+    value = _finite(nat_walk_ind)
+    if value is None:
+        return 0.0
+    return clamp((value - 1) / 19 * 100)
 
 
 def age_score(median_age: float | None, params: ScoreParams | None = None) -> float | None:
     """Return 100 from 33 to 40, 0 at 25 or less and 50 or more."""
-    if median_age is None:
+    value = _finite(median_age)
+    if value is None:
         return None
     p = params or ScoreParams()
-    if median_age <= p.age_zero_low or median_age >= p.age_zero_high:
+    if value <= p.age_zero_low or value >= p.age_zero_high:
         return 0.0
-    if median_age < p.age_best_low:
-        return clamp(100 * (median_age - p.age_zero_low) / (p.age_best_low - p.age_zero_low))
-    if median_age <= p.age_best_high:
+    if value < p.age_best_low:
+        return clamp(100 * (value - p.age_zero_low) / (p.age_best_low - p.age_zero_low))
+    if value <= p.age_best_high:
         return 100.0
-    return clamp(100 * (p.age_zero_high - median_age) / (p.age_zero_high - p.age_best_high))
+    return clamp(100 * (p.age_zero_high - value) / (p.age_zero_high - p.age_best_high))
 
 
 def population_density(population: float | None, land_area_sqmi: float | None) -> float | None:
     """Return people per square mile of land. None when population or area is missing or zero."""
-    if population is None or land_area_sqmi is None or land_area_sqmi <= 0:
+    pop = _finite(population)
+    area = _finite(land_area_sqmi)
+    if pop is None or area is None or pop < 0 or area <= 0:
         return None
-    return population / land_area_sqmi
+    return pop / area
 
 
 def density_score(density: float | None, params: ScoreParams | None = None) -> float | None:
     """Return 100 from 6000 to 15000 per sq mi, 0 at 3000 or less and 22000 or more."""
-    if density is None:
+    value = _finite(density)
+    if value is None:
         return None
     p = params or ScoreParams()
-    if density <= p.density_zero_low or density >= p.density_zero_high:
+    if value <= p.density_zero_low or value >= p.density_zero_high:
         return 0.0
-    if density < p.density_best_low:
-        return clamp(100 * (density - p.density_zero_low) / (p.density_best_low - p.density_zero_low))
-    if density <= p.density_best_high:
+    if value < p.density_best_low:
+        return clamp(100 * (value - p.density_zero_low) / (p.density_best_low - p.density_zero_low))
+    if value <= p.density_best_high:
         return 100.0
-    return clamp(100 * (p.density_zero_high - density) / (p.density_zero_high - p.density_best_high))
+    return clamp(100 * (p.density_zero_high - value) / (p.density_zero_high - p.density_best_high))
 
 
 def demographics_score(
@@ -139,19 +159,25 @@ def demographics_score(
 
 
 def crime_score(rate_per_100k: float, params: ScoreParams | None = None) -> float:
+    value = _finite(rate_per_100k)
+    if value is None:
+        return 0.0
     p = params or ScoreParams()
-    if rate_per_100k <= p.crime_rate_plateau:
+    if value <= p.crime_rate_plateau:
         return 100.0
     span = p.crime_rate_ceiling - p.crime_rate_plateau
-    return clamp(100 * (p.crime_rate_ceiling - rate_per_100k) / span)
+    return clamp(100 * (p.crime_rate_ceiling - value) / span)
 
 
 def property_crime_score(rate_per_100k: float, params: ScoreParams | None = None) -> float:
+    value = _finite(rate_per_100k)
+    if value is None:
+        return 0.0
     p = params or ScoreParams()
-    if rate_per_100k <= p.property_crime_rate_plateau:
+    if value <= p.property_crime_rate_plateau:
         return 100.0
     span = p.property_crime_rate_ceiling - p.property_crime_rate_plateau
-    return clamp(100 * (p.property_crime_rate_ceiling - rate_per_100k) / span)
+    return clamp(100 * (p.property_crime_rate_ceiling - value) / span)
 
 
 def rent_score(
@@ -159,16 +185,26 @@ def rent_score(
 ) -> float:
     """Return 100 at or below the rent cap and 0 at or above 50% of monthly wage."""
     p = params or ScoreParams()
+    rent_value = _finite(rent)
+    cap_value = _finite(rent_cap)
+    if rent_value is None or cap_value is None:
+        return 0.0
     if zero_rent is None:
-        zero_rent = rent_cap * p.rent_zero_share / 0.30
-    if zero_rent <= rent_cap:
-        return 100.0 if rent <= rent_cap else 0.0
-    return clamp(100 * (zero_rent - rent) / (zero_rent - rent_cap))
+        zero_rent = cap_value * p.rent_zero_share / 0.30
+    zero_value = _finite(zero_rent)
+    if zero_value is None:
+        return 0.0
+    if zero_value <= cap_value:
+        return 100.0 if rent_value <= cap_value else 0.0
+    return clamp(100 * (zero_value - rent_value) / (zero_value - cap_value))
 
 
 def cost_of_living_score(index: float) -> float:
     """Return 100 at an index of 80 or less and 0 at 200 or more."""
-    return clamp(100 * (200 - index) / 120)
+    value = _finite(index)
+    if value is None:
+        return 0.0
+    return clamp(100 * (200 - value) / 120)
 
 
 def internet_score(
@@ -179,16 +215,21 @@ def internet_score(
 ) -> float | None:
     """Weighted mean of the present internet parts. None when every argument is None."""
     parts: dict[str, float] = {}
-    if wired_share is not None:
-        parts["wired"] = clamp(100 * wired_share)
-    if fast_share is not None:
-        parts["fast"] = clamp(100 * fast_share)
-    if latency_ms is not None:
+    wired = _finite(wired_share)
+    fast = _finite(fast_share)
+    latency = _finite(latency_ms)
+    count = _finite(tests)
+    if wired is not None:
+        parts["wired"] = clamp(100 * wired)
+    if fast is not None:
+        parts["fast"] = clamp(100 * fast)
+    if latency is not None:
         parts["latency"] = clamp(
-            100 * (LATENCY_WORST_MS - latency_ms) / (LATENCY_WORST_MS - LATENCY_BEST_MS)
+            100 * (LATENCY_WORST_MS - latency) / (LATENCY_WORST_MS - LATENCY_BEST_MS)
         )
-    if tests is not None:
-        parts["tests"] = clamp(100 * math.log10(1 + tests) / math.log10(1 + TESTS_TARGET))
+    if count is not None:
+        count = max(0.0, count)
+        parts["tests"] = clamp(100 * math.log10(1 + count) / math.log10(1 + TESTS_TARGET))
     if not parts:
         return None
     total_weight = sum(INTERNET_PART_WEIGHTS[key] for key in parts)
@@ -203,15 +244,20 @@ def amenity_score(counts: dict[str, int], params: ScoreParams | None = None) -> 
         return 0.0
     total = 0.0
     for category, target in targets.items():
-        total += min(1.0, (counts.get(category) or 0) / target) * 100
+        if not isinstance(counts, dict):
+            count = 0.0
+        else:
+            count = _finite(counts.get(category)) or 0.0
+        total += min(1.0, max(0.0, count) / target) * 100
     return total / len(targets)
 
 
 def _walk_minutes_score(meters: float | None, best_min: float, worst_min: float) -> float:
     """Return 100 at or below best_min and 0 at or above worst_min. None gives 0."""
-    if meters is None:
+    value = _finite(meters)
+    if value is None:
         return 0.0
-    minutes = meters / WALK_M_PER_MIN
+    minutes = max(0.0, value) / WALK_M_PER_MIN
     return clamp(100 * (worst_min - minutes) / (worst_min - best_min))
 
 
@@ -231,10 +277,12 @@ def commutability_score(
         "pharmacy": _walk_minutes_score(pharmacy_walk_m, 5, 20),
         "transit": _walk_minutes_score(transit_walk_m, 3, 15),
     }
-    if essentials is not None:
-        parts["essentials"] = min(1.0, essentials / 5) * 100
-    if transit_freq is not None:
-        parts["transit_freq"] = min(1.0, transit_freq / 20) * 100
+    essentials_value = _finite(essentials)
+    if essentials_value is not None:
+        parts["essentials"] = min(1.0, max(0.0, essentials_value) / 5) * 100
+    freq_value = _finite(transit_freq)
+    if freq_value is not None:
+        parts["transit_freq"] = min(1.0, max(0.0, freq_value) / 20) * 100
     total_weight = sum(COMMUTE_PART_WEIGHTS[key] for key in parts)
     return sum(parts[key] * COMMUTE_PART_WEIGHTS[key] for key in parts) / total_weight
 
@@ -249,20 +297,24 @@ def well_roundedness_score(
     ]
     if not keys:
         return None
-    values = [scores.get(key) if scores.get(key) is not None else 0.0 for key in keys]
+    values = [( _finite(scores.get(key)) or 0.0) for key in keys]
     return min(values)
 
 
 def total_score(scores: dict[str, float], weights: dict[str, float] | None = None) -> float:
     weights = weights or DEFAULT_WEIGHTS
-    return sum((scores.get(key) or 0.0) * weight for key, weight in weights.items() if weight > 0)
+    return sum(
+        (_finite(scores.get(key)) or 0.0) * weight
+        for key, weight in weights.items()
+        if weight > 0
+    )
 
 
 def available_total(scores: dict[str, float | None], weights: dict[str, float] | None = None) -> float:
     """Weighted sum over the active metrics. A missing value counts as 0."""
     weights = weights or DEFAULT_WEIGHTS
     return sum(
-        (scores.get(key) if scores.get(key) is not None else 0.0) * weight
+        (_finite(scores.get(key)) or 0.0) * weight
         for key, weight in weights.items()
         if weight > 0
     )

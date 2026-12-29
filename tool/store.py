@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -169,11 +170,31 @@ CRIME_WEB_NEW_COLUMNS = (
 )
 
 
-def connect(path: Path) -> sqlite3.Connection:
+class DatabaseError(RuntimeError):
+    """Raised when a database cannot be opened or read."""
+
+
+def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     path = Path(path)
+    if read_only:
+        if not path.exists():
+            raise DatabaseError(f"database not found: {path}")
+        uri = f"file:{path.resolve().as_posix()}?mode=ro"
+        try:
+            conn = sqlite3.connect(uri, uri=True)
+        except sqlite3.Error as exc:
+            raise DatabaseError(f"cannot open database {path}: {exc}") from None
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.Error:
+        pass
     conn.executescript(SCHEMA)
     place_names = {row["name"] for row in conn.execute("PRAGMA table_info(places)")}
     for column in ("median_age", "land_area_sqmi"):
@@ -199,21 +220,75 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def upsert(conn: sqlite3.Connection, table: str, rows: list[dict], keys: tuple[str, ...]) -> int:
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def upsert(
+    conn: sqlite3.Connection,
+    table: str,
+    rows: list[dict],
+    keys: tuple[str, ...],
+    *,
+    commit: bool = True,
+) -> int:
     if table not in DATA_TABLES:
         raise ValueError(f"unknown table: {table}")
     if not rows:
         return 0
-    columns = list(rows[0].keys())
+    schema = _table_columns(conn, table)
+    if not schema:
+        raise ValueError(f"unknown table: {table}")
+    if not keys:
+        raise ValueError("upsert needs at least one key column")
+    for key in keys:
+        if key not in schema:
+            raise ValueError(f"unknown key column for table {table}: {key}")
+    columns: list[str] = []
+    for row in rows:
+        for name in row:
+            if name not in schema:
+                raise ValueError(f"unknown column for table {table}: {name}")
+            if name not in columns:
+                columns.append(name)
+    missing_keys = [key for key in keys if key not in columns]
+    if missing_keys:
+        raise ValueError(f"missing key column for table {table}: {missing_keys[0]}")
     placeholders = ", ".join("?" for _ in columns)
     updates = ", ".join(f"{c} = excluded.{c}" for c in columns if c not in keys)
+    if updates:
+        conflict = f"DO UPDATE SET {updates}"
+    else:
+        conflict = "DO NOTHING"
     sql = (
         f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders}) "
-        f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET {updates}"
+        f"ON CONFLICT ({', '.join(keys)}) {conflict}"
     )
     conn.executemany(sql, [[row.get(c) for c in columns] for row in rows])
-    conn.commit()
+    if commit:
+        conn.commit()
     return len(rows)
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection):
+    """Group several writes into one transaction."""
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
+
+
+@contextmanager
+def open_db(path: Path, *, read_only: bool = False):
+    conn = connect(path, read_only=read_only)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 def _cost_index(row: dict | None) -> float | None:
@@ -282,7 +357,9 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
         "LEFT JOIN crime_web cw ON cw.geoid = p.geoid"
     )
     params: list[str] = []
-    if states:
+    if states is not None:
+        if not states:
+            return []
         marks = ", ".join("?" for _ in states)
         sql += f" WHERE p.state IN ({marks})"
         params = list(states)
@@ -306,13 +383,16 @@ def places(conn: sqlite3.Connection, states: list[str] | None = None) -> list[di
     return result
 
 
-def log_fetch(conn: sqlite3.Connection, source: str, scope: str, at: str) -> None:
+def log_fetch(
+    conn: sqlite3.Connection, source: str, scope: str, at: str, *, commit: bool = True
+) -> None:
     conn.execute(
         "INSERT INTO fetch_log (source, scope, fetched_at) VALUES (?, ?, ?) "
         "ON CONFLICT (source, scope) DO UPDATE SET fetched_at = excluded.fetched_at",
         (source, scope, at),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def last_fetch(conn: sqlite3.Connection, source: str, scope: str) -> str | None:

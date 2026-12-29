@@ -131,3 +131,60 @@ class OoklaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(RuntimeError):
                 ookla.ensure_tiles("2026-07-01", Path(d), http=http)
+
+    def test_invalid_dates_raise(self):
+        for value in ("2026-7-1", "2026-13-01", "2026-02-30", "../x"):
+            with self.assertRaises(ValueError):
+                ookla.validate_date(value)
+            with self.assertRaises(ValueError):
+                ookla.ensure_tiles(value, Path("/tmp"))
+
+    def test_ensure_tiles_cleans_part_file_and_closes_response(self):
+        class BrokenResponse:
+            status_code = 200
+
+            def __init__(self):
+                self.closed = False
+
+            def iter_content(self, chunk_size=0):
+                yield b"partial"
+                raise RuntimeError("stream failed")
+
+            def raise_for_status(self):
+                return None
+
+            def close(self):
+                self.closed = True
+
+        response = BrokenResponse()
+
+        def http(url, **kwargs):
+            return response
+
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError):
+                ookla.ensure_tiles("2026-07-01", Path(d), http=http)
+            self.assertTrue(response.closed)
+            self.assertEqual(list(Path(d).iterdir()), [])
+
+    def test_read_tiles_batches_and_filters_non_finite(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        quad = ookla.latlon_to_quadkey(40.44, -80.0)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "tiles.parquet"
+            table = pa.table(
+                {
+                    "quadkey": [quad, quad, quad],
+                    "avg_d_kbps": [100000.0, None, -5.0],
+                    "avg_u_kbps": [10000.0, 5.0, 5.0],
+                    "avg_lat_ms": [20.0, 30.0, 30.0],
+                    "tests": [10, 0, 5],
+                }
+            )
+            pq.write_table(table, path)
+            got = ookla.read_tiles(path, {quad})
+            # Rows aggregate per quadkey with tests > 0 and finite values.
+            self.assertIn(quad, got)
+            self.assertEqual(got[quad]["tests"], 10)

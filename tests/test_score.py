@@ -228,3 +228,20 @@ class ScoreTests(unittest.TestCase):
         self.assertAlmostEqual(score.cost_of_living_score(200), 0.0)
         self.assertAlmostEqual(score.cost_of_living_score(70), 100.0)
         self.assertAlmostEqual(score.cost_of_living_score(210), 0.0)
+
+    def test_non_finite_inputs_do_not_produce_high_scores(self):
+        import math
+
+        self.assertEqual(score.clamp(float("nan")), 0.0)
+        self.assertEqual(score.clamp(float("inf")), 0.0)
+        self.assertEqual(score.crime_score(float("nan")), 0.0)
+        self.assertEqual(score.property_crime_score(float("inf")), 0.0)
+        self.assertEqual(score.rent_score(float("nan"), 1000), 0.0)
+        self.assertEqual(score.walkability_score(float("nan")), 0.0)
+        self.assertEqual(score.amenity_score({"coffee": float("nan")}), 0.0)
+        self.assertEqual(score.internet_score(-1.0, -1.0, None, None), 0.0)
+        got = score.commutability_score(-1.0, -1.0, -1.0, -5, -10)
+        self.assertGreaterEqual(got, 0.0)
+        self.assertLessEqual(got, 100.0)
+        self.assertTrue(math.isfinite(score.available_total({"rent": float("nan")})))
+        self.assertTrue(math.isfinite(score.well_roundedness_score({"rent": float("nan")})))

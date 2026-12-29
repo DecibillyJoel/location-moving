@@ -134,13 +134,11 @@ class Graph:
         best: tuple[int, float] | None = None
         center_lat, center_lon = self._cell(lat, lon)
         max_ring = int(limit_m / CELL_M) + 1
-        for ring in range(max_ring + 1):
-            cells = []
-            for d_lat in range(-ring, ring + 1):
-                for d_lon in range(-ring, ring + 1):
-                    if max(abs(d_lat), abs(d_lon)) == ring:
-                        cells.append((center_lat + d_lat, center_lon + d_lon))
-            for cell in cells:
+        cos_lat = max(0.01, math.cos(math.radians(lat)))
+        lon_ring = int(max_ring / cos_lat) + 1
+        for d_lat in range(-max_ring, max_ring + 1):
+            for d_lon in range(-lon_ring, lon_ring + 1):
+                cell = (center_lat + d_lat, center_lon + d_lon)
                 for node_id in self._grid.get(cell, ()):
                     node_lat, node_lon = self.coords[node_id]
                     meters = haversine_km(lat, lon, node_lat, node_lon) * 1000
@@ -179,6 +177,9 @@ class Walkshed:
             way_nodes = poi.get("way_nodes")
             if way_nodes is not None:
                 attached = [node for node in way_nodes if node in graph.coords]
+                if not attached and poi.get("lat") is not None and poi.get("lon") is not None:
+                    near = graph.nearest(poi["lat"], poi["lon"])
+                    attached = [near[0]] if near is not None else []
             else:
                 near = graph.nearest(poi["lat"], poi["lon"])
                 attached = [near[0]] if near is not None else []

@@ -375,3 +375,94 @@ class CrimeProviderTests(unittest.TestCase):
             crime_web.build_provider({"provider": "command"})
         with self.assertRaises(ProviderError):
             crime_web.build_provider({"provider": "unknown"})
+
+    def test_parse_zero_counts_give_zero_rate(self):
+        got = crime_web.parse_data({"violent_crimes": 0, "violent_population": 5000})
+        self.assertEqual(got["violent_rate_per_100k"], 0.0)
+        self.assertEqual(got["status"], "ok")
+        with self.assertRaises(ValueError):
+            crime_web.parse_data({"violent_crimes": -1, "violent_population": 5000})
+        with self.assertRaises(ValueError):
+            crime_web.parse_data({"violent_crimes": 1, "violent_population": -1})
+
+    def test_parse_sanitizes_source_text_and_url(self):
+        got = crime_web.parse_data(
+            {
+                "violent_source_name": "\x1b[31mLocal PD\x00",
+                "violent_source_url": "javascript:alert(1)",
+                "notes": "x" * 1000,
+            }
+        )
+        self.assertEqual(got["violent_source_name"], "Local PD")
+        self.assertIsNone(got["violent_source_url"])
+        self.assertEqual(len(got["notes"]), 500)
+
+    def test_file_provider_rejects_geoid_and_state_mismatch(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lookup.json"
+            path.write_text(
+                json.dumps([
+                    {"geoid": "1", "name": "Dormont borough, Pennsylvania", "state": "PA",
+                     "year": 2024, "violent_rate_per_100k": 100}
+                ]),
+                encoding="utf-8",
+            )
+            provider = crime_web.FileProvider(path)
+            self.assertEqual(
+                provider.lookup("2", "Dormont borough, Pennsylvania", "PA", 2024)["status"],
+                "no_data",
+            )
+            self.assertEqual(
+                provider.lookup(None, "Dormont borough, Pennsylvania", "GA", 2024)["status"],
+                "no_data",
+            )
+
+    def test_file_provider_loads_once_when_called_concurrently(self):
+        import json
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lookup.json"
+            path.write_text(json.dumps([]), encoding="utf-8")
+            provider = crime_web.FileProvider(path)
+            calls = []
+
+            def fake_read_table(target):
+                calls.append(target)
+                return [{"geoid": "1", "year": 2024, "violent_rate_per_100k": 100}]
+
+            with mock.patch.object(crime_web, "read_table", side_effect=fake_read_table):
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(lambda _: provider._load(), range(8)))
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(all(result is results[0] for result in results))
+
+    def test_default_runner_removes_api_keys_from_child_environment(self):
+        import json
+        import os
+        import sys
+        from unittest import mock
+
+        script = (
+            "import json, os\n"
+            "value = os.environ.get('CENSUS_API_KEY', 'missing')\n"
+            "answer = json.dumps({'violent_rate_per_100k': 1, 'violent_source_name': value})\n"
+            "print(json.dumps({'type': 'turn_end', 'message': {'stopReason': 'stop', "
+            "'content': [{'type': 'text', 'text': answer}]}}))\n"
+        )
+        with mock.patch.dict(os.environ, {"CENSUS_API_KEY": "SECRET"}, clear=False):
+            text = crime_web.default_runner([sys.executable, "-c", script], 10)
+        self.assertEqual(json.loads(text)["violent_source_name"], "missing")
+
+    def test_noise_buffer_is_bounded_and_scrubbed(self):
+        noise = crime_web._Noise(limit=30)
+        for index in range(100):
+            noise.add(f"line {index} " + "x" * 100)
+        self.assertLessEqual(len(noise.text()), 30)

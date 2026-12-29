@@ -466,3 +466,35 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(row["property_web_scope"], "city")
         self.assertEqual(row["property_web_source"], "DPD")
         self.assertEqual(row["property_web_url"], "https://p")
+
+    def test_read_only_missing_database_raises_clean_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(store.DatabaseError):
+                store.connect(Path(d) / "missing.sqlite", read_only=True)
+
+    def test_places_empty_state_list_returns_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            self.assertEqual(store.places(conn, []), [])
+
+    def test_upsert_rejects_unknown_column(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            with self.assertRaises(ValueError):
+                store.upsert(conn, "places", [{"geoid": "1", "bogus": 2}], ("geoid",))
+
+    def test_key_only_upsert_keeps_existing_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            store.upsert(conn, "places", [{"geoid": "1", "name": "Old"}], ("geoid",))
+            store.upsert(conn, "places", [{"geoid": "1"}], ("geoid",))
+            self.assertEqual(conn.execute("SELECT name FROM places").fetchone()[0], "Old")
+
+    def test_transaction_rolls_back_on_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = store.connect(Path(d) / "t.sqlite")
+            with self.assertRaises(RuntimeError):
+                with store.transaction(conn):
+                    store.log_fetch(conn, "census", "PA", "2026-12-27", commit=False)
+                    raise RuntimeError("boom")
+            self.assertIsNone(store.last_fetch(conn, "census", "PA"))

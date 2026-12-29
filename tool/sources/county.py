@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import requests
 
+from tool import net
+
 URL = "https://geocoding.geo.census.gov/geocoder/geographies/coordinates"
 
 
-def lookup_point(lat: float, lon: float, http=requests.get) -> dict | None:
+def lookup_point(lat: float, lon: float, http=None, attempts: int = 4, sleep=None) -> dict | None:
+    if http is None:
+        http = requests.get
     params = {
         "x": lon,
         "y": lat,
@@ -14,9 +18,23 @@ def lookup_point(lat: float, lon: float, http=requests.get) -> dict | None:
         "vintage": "Census2010_Current",
         "format": "json",
     }
-    response = http(URL, params=params, timeout=60)
-    response.raise_for_status()
-    result = (response.json() or {}).get("result") or {}
+    response = net.request_with_retry(
+        URL,
+        http=http,
+        kwargs={"params": params, "timeout": 60},
+        attempts=attempts,
+        label="Census Geocoder request",
+        sleep=sleep,
+    )
+    try:
+        payload = response.json() or {}
+    except ValueError:
+        raise RuntimeError("Census Geocoder returned invalid JSON") from None
+    if not isinstance(payload, dict):
+        raise RuntimeError("Census Geocoder returned an unexpected response")
+    result = payload.get("result") or {}
+    if not isinstance(result, dict):
+        return None
     geographies = result.get("geographies") or {}
     counties = geographies.get("Counties") or []
     blocks = geographies.get("Census Blocks") or geographies.get("2020 Census Blocks") or []

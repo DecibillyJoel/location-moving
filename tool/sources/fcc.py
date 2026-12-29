@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import zipfile
 
 import requests
+
+from tool import net
 
 BASE_URL = "https://broadbandmap.fcc.gov/api/public/map"
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -25,16 +28,24 @@ REQUIRED = (
 
 def _get(url: str, username: str, hash_value: str, http) -> requests.Response:
     headers = {"username": username, "hash_value": hash_value}
+    return net.request_with_retry(
+        url,
+        http=http,
+        kwargs={"headers": headers, "timeout": 180},
+        attempts=2,
+        label="FCC API request",
+        secrets=(username, hash_value),
+    )
+
+
+def _json(response):
     try:
-        response = http(url, headers=headers, timeout=180)
-    except Exception as exc:
-        raise RuntimeError(f"FCC API request failed: {type(exc).__name__}") from None
-    try:
-        response.raise_for_status()
-    except Exception:
-        status = getattr(response, "status_code", "error")
-        raise RuntimeError(f"FCC API request failed: HTTP {status}") from None
-    return response
+        payload = response.json()
+    except ValueError:
+        raise RuntimeError("FCC API returned invalid JSON") from None
+    if payload is None:
+        raise RuntimeError("FCC API returned an empty response")
+    return payload
 
 
 def _walk_dicts(value) -> list[dict]:
@@ -52,31 +63,36 @@ def _walk_dicts(value) -> list[dict]:
     return []
 
 
-def latest_as_of_date(username: str, hash_value: str, http=requests.get) -> str:
+def latest_as_of_date(username: str, hash_value: str, http=None) -> str:
     """Return the newest availability as-of date; ignore challenge dates."""
+    if http is None:
+        http = requests.get
     response = _get(f"{BASE_URL}/listAsOfDates", username, hash_value, http)
-    entries = [e for e in _walk_dicts(response.json()) if e.get("as_of_date")]
+    payload = _json(response)
+    entries = [e for e in _walk_dicts(payload) if e.get("as_of_date")]
     typed = [e for e in entries if e.get("data_type")]
     if typed:
         dates = [e["as_of_date"] for e in typed if e.get("data_type") == "availability"]
     else:
         dates = [e["as_of_date"] for e in entries]
     if not dates:
-        dates = DATE_RE.findall(str(response.json()))
+        dates = DATE_RE.findall(str(payload))
     if not dates:
         raise RuntimeError("FCC API returned no as-of dates")
     return max(str(date) for date in dates)
 
 
 def list_state_files(
-    as_of_date: str, username: str, hash_value: str, http=requests.get
+    as_of_date: str, username: str, hash_value: str, http=None
 ) -> dict[str, int]:
     """Return {state_fips: file_id} for the fixed broadband place summary files."""
+    if http is None:
+        http = requests.get
     response = _get(
         f"{BASE_URL}/downloads/listAvailabilityData/{as_of_date}", username, hash_value, http
     )
     files = {}
-    for entry in _walk_dicts(response.json()):
+    for entry in _walk_dicts(_json(response)):
         name = str(entry.get("file_name") or "").lower()
         state = str(entry.get("state_fips") or "")
         if "place" not in name or "fixed_broadband_summary" not in name or not state:
@@ -89,7 +105,9 @@ def list_state_files(
     return files
 
 
-def download_file(file_id: int, username: str, hash_value: str, http=requests.get) -> bytes:
+def download_file(file_id: int, username: str, hash_value: str, http=None) -> bytes:
+    if http is None:
+        http = requests.get
     response = _get(
         f"{BASE_URL}/downloads/downloadFile/availability/{file_id}/1",
         username,
@@ -100,20 +118,26 @@ def download_file(file_id: int, username: str, hash_value: str, http=requests.ge
 
 
 def _csv_text(data: bytes) -> str:
-    if data[:2] == b"PK":
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            name = next(n for n in archive.namelist() if n.lower().endswith(".csv"))
-            return archive.read(name).decode("utf-8-sig")
-    return data.decode("utf-8-sig")
+    try:
+        if data[:2] == b"PK":
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                name = next(n for n in archive.namelist() if n.lower().endswith(".csv"))
+                return archive.read(name).decode("utf-8-sig")
+        return data.decode("utf-8-sig")
+    except (zipfile.BadZipFile, StopIteration, KeyError, UnicodeDecodeError, OSError) as exc:
+        raise RuntimeError(f"FCC place summary file is invalid: {type(exc).__name__}") from None
 
 
 def _share(value) -> float | None:
     if value is None or str(value).strip() == "":
         return None
     try:
-        return float(value)
-    except ValueError:
+        number = float(value)
+    except (TypeError, ValueError):
         return None
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 def parse_place_summary(data: bytes) -> list[dict]:
@@ -126,7 +150,10 @@ def parse_place_summary(data: bytes) -> list[dict]:
             continue
         if row["technology"] != WIRED_TECHNOLOGY:
             continue
-        geoid = str(row["geography_id"]).strip().zfill(7)
+        raw_geoid = row.get("geography_id")
+        if raw_geoid is None or str(raw_geoid).strip().lower() in {"", "none"}:
+            continue
+        geoid = str(raw_geoid).strip().zfill(7)
         rank = BIZ_RES_ORDER.get(str(row["biz_res"]).strip(), 3)
         if geoid in picked and picked[geoid]["rank"] <= rank:
             continue
@@ -151,6 +178,6 @@ def parse_place_summary(data: bytes) -> list[dict]:
 
 
 def fetch_state_places(
-    file_id: int, username: str, hash_value: str, http=requests.get
+    file_id: int, username: str, hash_value: str, http=None
 ) -> list[dict]:
     return parse_place_summary(download_file(file_id, username, hash_value, http=http))

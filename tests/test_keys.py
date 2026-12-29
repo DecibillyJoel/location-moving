@@ -47,3 +47,49 @@ class KeyTests(unittest.TestCase):
             p.write_text("BEA_API_KEY=local\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"PLACES_ENV_FILE": str(p)}, clear=True):
                 self.assertEqual(require_key("BEA_API_KEY"), "local")
+
+    def test_parse_env_file_handles_export_quotes_and_inline_comments(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "api.env"
+            p.write_text(
+                "export A=one # comment\n"
+                "B=\"two # not comment\" # tail\n"
+                "C='three # kept'\n"
+                "D=plain#kept\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                parse_env_file(p),
+                {"A": "one", "B": "two # not comment", "C": "three # kept", "D": "plain#kept"},
+            )
+
+    def test_parse_env_file_handles_unreadable_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "api.env"
+            p.write_text("A=1\n", encoding="utf-8")
+            with mock.patch.object(Path, "read_text", side_effect=OSError("denied")):
+                self.assertEqual(parse_env_file(p), {})
+
+    def test_require_key_checks_environment_before_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "api.env"
+            p.write_text("BEA_API_KEY=from-file\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"BEA_API_KEY": "from-env"}, clear=True):
+                self.assertEqual(require_key("BEA_API_KEY", path=p), "from-env")
+
+    def test_permission_warning_prints_once(self):
+        import io
+        from contextlib import redirect_stderr
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "api.env"
+            p.write_text("BEA_API_KEY=local\n", encoding="utf-8")
+            p.chmod(0o644)
+            from tool import keys as keys_module
+
+            keys_module.WARNED_FILES.clear()
+            out = io.StringIO()
+            with redirect_stderr(out):
+                load_keys(p)
+                load_keys(p)
+            self.assertEqual(out.getvalue().count("chmod 600"), 1)

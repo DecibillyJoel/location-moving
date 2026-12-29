@@ -127,6 +127,18 @@ class WalkshedTests(unittest.TestCase):
             access.Walkshed(self.graph, self.pois + [park]).measure(0.0, 0.00005)["parks"], 1
         )
 
+
+    def test_way_poi_without_graph_nodes_uses_centroid(self):
+        park = {"tokens": {"parks"}, "lat": 0.0001, "lon": 0.0001, "way_nodes": [98, 99]}
+        got = access.Walkshed(self.graph, [park]).measure(0.0, 0.00005)
+        self.assertEqual(got["parks"], 1)
+
+    def test_nearest_checks_wider_longitude_ring_at_high_latitude(self):
+        graph = access.build_graph([way([1, 2], [(75.0, 0.0045), (75.0, 0.005)])])
+        got = graph.nearest(75.0, 0.0)
+        self.assertIsNotNone(got)
+        self.assertEqual(got[0], 1)
+
     def test_empty_way_node_list_is_skipped(self):
         poi = {"tokens": {"parks"}, "lat": None, "lon": None, "way_nodes": []}
         got = access.Walkshed(self.graph, [poi]).measure(0.0, 0.00005)

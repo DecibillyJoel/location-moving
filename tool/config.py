@@ -1,16 +1,16 @@
 """Load the optional TOML config for weights, scoring thresholds, and providers."""
 from __future__ import annotations
 
+import math
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tool import score
+from tool import paths, score
 
-ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG_FILE = ROOT / "config.toml"
-DEFAULT_CRIME_LOOKUP = ROOT / "data" / "crime_lookup.json"
+DEFAULT_CONFIG_FILE = paths.default_config_file()
+DEFAULT_CRIME_LOOKUP = paths.default_crime_lookup()
 
 SCORING_FIELDS = (
     "crime_rate_plateau",
@@ -44,7 +44,10 @@ class Config:
 def _number(value, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"{name} must be a number")
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ConfigError(f"{name} must be a finite number")
+    return number
 
 
 def _weights(raw: Any) -> dict[str, float]:
@@ -117,7 +120,7 @@ def _scoring(raw: Any, amenities_raw: Any) -> score.ScoreParams:
 def _crime_web(raw: Any, base: Path) -> dict[str, Any]:
     settings: dict[str, Any] = {
         "provider": "file",
-        "file": str(DEFAULT_CRIME_LOOKUP),
+        "file": str(paths.default_crime_lookup()),
         "command": None,
         "timeout": 180,
         "pi_path": "pi",
@@ -152,8 +155,8 @@ def _crime_web(raw: Any, base: Path) -> dict[str, Any]:
         settings["command"] = command
     if "timeout" in raw:
         timeout = _number(raw["timeout"], "crime_web.timeout")
-        if timeout <= 0:
-            raise ConfigError("crime_web.timeout must be more than zero")
+        if timeout < 1 or timeout != int(timeout):
+            raise ConfigError("crime_web.timeout must be an integer of one or more seconds")
         settings["timeout"] = int(timeout)
     if "pi_path" in raw:
         pi_path = raw["pi_path"]
@@ -173,12 +176,13 @@ def load_config(path: str | Path | None = None) -> Config:
         if not config_path.exists():
             raise ConfigError(f"config file not found: {config_path}")
     else:
-        config_path = DEFAULT_CONFIG_FILE if DEFAULT_CONFIG_FILE.exists() else None
+        default_path = paths.default_config_file()
+        config_path = default_path if default_path.exists() else None
     if config_path is None:
         return Config(
             weights=dict(score.DEFAULT_WEIGHTS),
             params=score.ScoreParams(),
-            crime_web=_crime_web(None, ROOT),
+            crime_web=_crime_web(None, paths.home()),
         )
     try:
         data = tomllib.loads(config_path.read_text(encoding="utf-8"))

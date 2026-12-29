@@ -132,3 +132,56 @@ class BeaErrorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             bea.fetch_rpp_parts("KEY", ["13"], http=http, sleep=lambda seconds: None)
         self.assertIn("503", str(ctx.exception))
+
+    def test_fetch_state_rpp_skips_malformed_and_non_finite_rows(self):
+        payload = {
+            "BEAAPI": {
+                "Results": {
+                    "Data": [
+                        {"GeoName": "Georgia", "DataValue": "not-a-number", "TimePeriod": "2024"},
+                        {"GeoName": "Georgia", "DataValue": "NaN", "TimePeriod": "2024"},
+                        {"GeoName": "Georgia", "DataValue": "94.5", "TimePeriod": "2024"},
+                        {"GeoName": "Georgia", "DataValue": "93.0", "TimePeriod": "2023"},
+                    ]
+                }
+            }
+        }
+        rows = bea.fetch_state_rpp("KEY", http=lambda *a, **k: FakeResponse(payload))
+        got = {r["state"]: (r["rpp"], r["year"]) for r in rows}
+        self.assertEqual(got["Georgia"], (94.5, "2024"))
+
+    def test_fetch_rpp_parts_ignores_other_state_rows(self):
+        def payload(rows):
+            return {"BEAAPI": {"Results": {"Data": rows}}}
+
+        def row(geo, name, value="95.0"):
+            return {"GeoFips": geo, "GeoName": name, "DataValue": value, "TimePeriod": "2024"}
+
+        def http(url, params=None, timeout=None):
+            table, geo = params["TableName"], params["GeoFIPS"]
+            if table == "PARPP" and geo == "42999":
+                return FakeResponse(payload([row("42999", "PA portion"), row("13999", "GA portion")]))
+            if table == "SARPP" and geo == "STATE":
+                return FakeResponse(payload([row("42000", "Pennsylvania"), row("13000", "Georgia")]))
+            return FakeResponse(payload([]))
+
+        rows = bea.fetch_rpp_parts("KEY", ["42"], http=http, sleep=lambda seconds: None)
+        keys = {(r["level"], r["geo_fips"]) for r in rows}
+        self.assertIn(("portion", "42999"), keys)
+        self.assertIn(("state", "42000"), keys)
+        self.assertNotIn(("portion", "13999"), keys)
+        self.assertNotIn(("state", "13000"), keys)
+
+    def test_fetch_state_rpp_retries_then_reports_permanent_error_without_key(self):
+        responses = [FakeResponse({}, status_code=503), FakeResponse({}, status_code=403)]
+        calls = []
+
+        def http(url, params=None, timeout=None):
+            calls.append(1)
+            return responses[len(calls) - 1]
+
+        with self.assertRaises(RuntimeError) as ctx:
+            bea.fetch_state_rpp("SECRETKEY", http=http, sleep=lambda seconds: None)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("403", str(ctx.exception))
+        self.assertNotIn("SECRETKEY", str(ctx.exception))

@@ -105,3 +105,37 @@ class WalkabilityTests(unittest.TestCase):
         payload = {"error": {"message": "Invalid query"}}
         with self.assertRaises(RuntimeError):
             walkability.fetch_state_block_groups("42", http=lambda *a, **k: FakeResponse(payload))
+
+    def test_query_orders_by_geoid_and_short_state_uses_one_call(self):
+        calls = []
+
+        def http(url, params=None, timeout=None):
+            calls.append(dict(params))
+            return FakeResponse({"features": [feature("420030201005", 10.0)]})
+
+        walkability.fetch_state_block_groups("42", http=http, workers=4)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["orderByFields"], "GEOID20 ASC")
+
+    def test_exceeded_transfer_limit_fetches_next_offset(self):
+        calls = []
+
+        def http(url, params=None, timeout=None):
+            offset = params["resultOffset"]
+            calls.append(offset)
+            if offset == 0:
+                return FakeResponse(
+                    {"features": [feature("420030201005", 10.0)], "exceededTransferLimit": True}
+                )
+            return FakeResponse({"features": [feature("420030201006", 11.0)]})
+
+        got = walkability.fetch_state_block_groups("42", http=http, workers=1)
+        self.assertEqual(calls, [0, walkability.PAGE_SIZE])
+        self.assertEqual(len(got), 2)
+
+    def test_api_error_message_is_clean(self):
+        payload = {"error": {"message": "\x1b[31mInvalid query\x00"}}
+        with self.assertRaises(RuntimeError) as ctx:
+            walkability.fetch_state_block_groups("42", http=lambda *a, **k: FakeResponse(payload))
+        self.assertIn("Invalid query", str(ctx.exception))
+        self.assertNotIn("\x1b", str(ctx.exception))

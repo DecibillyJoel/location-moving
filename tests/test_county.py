@@ -45,3 +45,21 @@ class CountyTests(unittest.TestCase):
         payload = {"result": {"geographies": {}}}
         got = county.lookup_point(40.44, -80.0, http=lambda *a, **k: FakeResponse(payload))
         self.assertIsNone(got)
+
+    def test_lookup_point_retries_503(self):
+        class RetryResponse(FakeResponse):
+            def __init__(self, payload, status_code):
+                super().__init__(payload)
+                self.status_code = status_code
+
+        payload = {"result": {"geographies": {"Counties": [{"NAME": "Allegheny County"}]}}}
+        responses = [RetryResponse({}, 503), RetryResponse(payload, 200)]
+        calls = []
+
+        def http(url, params=None, timeout=None):
+            calls.append(1)
+            return responses[len(calls) - 1]
+
+        got = county.lookup_point(40.44, -80.0, http=http, sleep=lambda seconds: None)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got["county_name"], "Allegheny County")

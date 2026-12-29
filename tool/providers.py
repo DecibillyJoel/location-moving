@@ -4,10 +4,13 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import re
 import shlex
 import subprocess
 from pathlib import Path
+
+from tool import net
 
 INT_FIELDS = ("_crimes", "_population")
 PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -20,7 +23,10 @@ class ProviderError(RuntimeError):
 def render_command(template: str | list[str], context: dict[str, object]) -> list[str]:
     """Fill placeholders in a command template. The command never runs through a shell."""
     if isinstance(template, str):
-        tokens = shlex.split(template)
+        try:
+            tokens = shlex.split(template, posix=(os.name != "nt"))
+        except ValueError:
+            raise ProviderError("command template has an unmatched quote") from None
     else:
         tokens = list(template)
     if not tokens:
@@ -36,17 +42,33 @@ def render_command(template: str | list[str], context: dict[str, object]) -> lis
 
 def run_command(command: list[str], timeout: int) -> str:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=(os.name == "posix"),
+            env=net.clean_child_env(),
+        )
     except FileNotFoundError:
         raise ProviderError(f"command not found: {command[0]}") from None
     except PermissionError:
         raise ProviderError(f"command is not executable: {command[0]}") from None
+    except OSError as exc:
+        raise ProviderError(f"command failed to start: {type(exc).__name__}") from None
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        net.kill_process_tree(process)
+        try:
+            process.communicate(timeout=2)
+        except Exception:
+            pass
         raise ProviderError(f"command timed out after {timeout}s") from None
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()[:200]
-        raise ProviderError(f"command exited with status {result.returncode}: {detail}")
-    return result.stdout
+    if process.returncode != 0:
+        detail = net.scrub_secrets((stderr or stdout or "").strip()[:200])
+        raise ProviderError(f"command exited with status {process.returncode}: {detail}")
+    return stdout
 
 
 def _number(value: str | None):

@@ -6,21 +6,10 @@ from pathlib import Path
 import osmium
 import requests
 
-from tool import access
+from tool import access, net
+from tool import states as state_meta
 
-SLUGS = {
-    "CT": "connecticut",
-    "DE": "delaware",
-    "GA": "georgia",
-    "MD": "maryland",
-    "NJ": "new-jersey",
-    "NC": "north-carolina",
-    "PA": "pennsylvania",
-    "RI": "rhode-island",
-    "SC": "south-carolina",
-    "TN": "tennessee",
-    "VA": "virginia",
-}
+SLUGS = dict(state_meta.OSM_SLUGS)
 BASE_URL = "https://download.geofabrik.de/north-america/us"
 CHUNK_SIZE = 1 << 20
 
@@ -35,13 +24,30 @@ def download_extract(state: str, directory: Path, http=requests.get) -> Path:
     path = extract_path(state, directory)
     part = path.with_name(path.name + ".part")
     url = f"{BASE_URL}/{SLUGS[state]}-latest.osm.pbf"
-    with http(url, stream=True, timeout=600) as response:
-        response.raise_for_status()
+    response = None
+    try:
+        response = net.request_with_retry(
+            url,
+            http=http,
+            kwargs={"stream": True, "timeout": 600},
+            attempts=2,
+            label="OSM extract download",
+        )
         with part.open("wb") as handle:
             for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
                 if chunk:
                     handle.write(chunk)
-    part.replace(path)
+        part.replace(path)
+    except BaseException:
+        try:
+            part.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
     return path
 
 
@@ -85,7 +91,11 @@ class _Collect(osmium.SimpleHandler):
             self.ways.append({"nodes": nodes, "coords": coords})
         tokens = access.classify(tags)
         if tokens and way.is_closed():
-            self.pois.append({"tokens": tokens, "lat": None, "lon": None, "way_nodes": nodes})
+            if not coords:
+                return
+            lat = sum(lat for lat, _ in coords) / len(coords)
+            lon = sum(lon for _, lon in coords) / len(coords)
+            self.pois.append({"tokens": tokens, "lat": lat, "lon": lon, "way_nodes": nodes})
 
 
 def load_extract(path: Path) -> tuple[list[dict], list[dict]]:

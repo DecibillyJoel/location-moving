@@ -1,12 +1,15 @@
 """FBI Crime Data Explorer agency list and violent crime rates."""
 from __future__ import annotations
 
+import math
+import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
+from tool import net
 from tool.geo import haversine_km
 
 CDE = "https://api.usa.gov/crime/fbi/cde"
@@ -70,36 +73,43 @@ def normalize_county(name: str) -> str:
     return text.upper().strip()
 
 
-def _get_json(url: str, params: dict, http, attempts: int = 8, sleep=time.sleep):
-    response = None
-    for attempt in range(attempts):
-        response = http(url, params=params, timeout=120)
-        status = getattr(response, "status_code", 200)
-        if status >= 500:
-            if attempt < attempts - 1:
-                sleep(min(10, 2 ** attempt))
-                continue
-            raise RuntimeError(f"FBI Crime Data Explorer request failed: HTTP {status}")
-        try:
-            response.raise_for_status()
-        except Exception:
-            raise RuntimeError(f"FBI Crime Data Explorer request failed: HTTP {status}") from None
-        return response.json()
-    raise RuntimeError(
-        f"FBI Crime Data Explorer request failed: HTTP {getattr(response, 'status_code', 'error')}"
+def _get_json(url: str, params: dict, http, attempts: int = 4, sleep=None):
+    sleep = sleep or time.sleep
+    response = net.request_with_retry(
+        url,
+        http=http,
+        kwargs={"params": params, "timeout": 120},
+        attempts=attempts,
+        label="FBI Crime Data Explorer request",
+        sleep=sleep,
     )
+    try:
+        return response.json()
+    except ValueError:
+        raise RuntimeError("FBI Crime Data Explorer returned invalid JSON") from None
 
 
-def fetch_agencies(state_abbr: str, key: str, http=requests.get) -> list[dict]:
+def fetch_agencies(state_abbr: str, key: str, http=None) -> list[dict]:
+    if http is None:
+        with requests.Session() as session:
+            return _fetch_agencies(state_abbr, key, session.get)
+    return _fetch_agencies(state_abbr, key, http)
+
+
+def _fetch_agencies(state_abbr: str, key: str, http) -> list[dict]:
     url = f"{CDE}/agency/byStateAbbr/{state_abbr}"
     out = []
     for attempt in range(3):
         data = _get_json(url, {"API_KEY": key}, http)
         out = []
+        if not isinstance(data, dict):
+            raise RuntimeError("FBI Crime Data Explorer returned an unexpected response")
         for agencies in data.values():
             if not isinstance(agencies, list):
                 continue
             for agency in agencies:
+                if not isinstance(agency, dict):
+                    continue
                 out.append(
                     {
                         "ori": agency.get("ori"),
@@ -123,8 +133,8 @@ def fetch_offenses(
     year: int,
     key: str,
     kind: str = "violent",
-    http=requests.get,
-    attempts: int = 8,
+    http=None,
+    attempts: int = 4,
 ) -> dict:
     if kind not in OFFENSE_CODES:
         raise ValueError(f"unknown offense kind: {kind}")
@@ -135,29 +145,55 @@ def fetch_offenses(
         "API_KEY": key,
     }
     url = f"{CDE}/summarized/agency/{ori}/{OFFENSE_CODES[kind]}"
-    data = _get_json(url, params, http, attempts=attempts)
+    if http is None:
+        with requests.Session() as session:
+            data = _get_json(url, params, session.get, attempts=attempts)
+    else:
+        data = _get_json(url, params, http, attempts=attempts)
+    if not isinstance(data, dict):
+        raise RuntimeError("FBI Crime Data Explorer returned an unexpected response")
     actuals = (data.get("offenses") or {}).get("actuals") or {}
     monthly = actuals.get(f"{agency_name} Offenses")
     if monthly is None:
         matches = [v for k, v in actuals.items() if k.endswith(" Offenses")]
         monthly = matches[0] if matches else {}
-    numeric = [
-        v for v in monthly.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
-    ]
+    if not isinstance(monthly, dict):
+        monthly = {}
+    numeric = []
+    for value in monthly.values():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if not math.isfinite(value) or value < 0:
+            continue
+        numeric.append(value)
     total = int(sum(numeric)) if numeric else None
     months_reported = len(numeric)
 
     populations = (data.get("populations") or {}).get("population") or {}
     agency_population = populations.get(agency_name) or {}
-    values = [v for v in agency_population.values() if isinstance(v, (int, float))]
+    if not isinstance(agency_population, dict):
+        agency_population = {}
+    values = [
+        value
+        for value in agency_population.values()
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    ]
     population = int(max(values)) if values else 0
-    rate = total / population * 100000 if population and total is not None else None
+    rate = total / population * 100000 if population > 0 and total is not None else None
     participated_map = (data.get("populations") or {}).get("participated_population") or {}
     participated_months = participated_map.get(agency_name) or {}
+    if not isinstance(participated_months, dict):
+        participated_months = {}
     participated_values = [
-        v
-        for v in participated_months.values()
-        if isinstance(v, (int, float)) and not isinstance(v, bool)
+        value
+        for value in participated_months.values()
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
     ]
     participated_population = int(max(participated_values)) if participated_values else None
     return {
@@ -170,7 +206,7 @@ def fetch_offenses(
 
 
 def fetch_violent(
-    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
+    ori: str, agency_name: str, year: int, key: str, http=None, attempts: int = 4
 ) -> dict:
     return fetch_offenses(
         ori, agency_name, year, key, kind="violent", http=http, attempts=attempts
@@ -178,7 +214,7 @@ def fetch_violent(
 
 
 def fetch_property(
-    ori: str, agency_name: str, year: int, key: str, http=requests.get, attempts: int = 8
+    ori: str, agency_name: str, year: int, key: str, http=None, attempts: int = 4
 ) -> dict:
     return fetch_offenses(
         ori, agency_name, year, key, kind="property", http=http, attempts=attempts
@@ -190,16 +226,34 @@ def fetch_offenses_many(
     year: int,
     key: str,
     kind: str = "violent",
-    http=requests.get,
-    workers: int = 64,
-    rounds: int = 8,
+    http=None,
+    workers: int = 6,
+    rounds: int = 4,
 ) -> dict[str, dict]:
-    """Fetch rates for many ORIs in parallel rounds. Failed ORIs are omitted."""
+    """Fetch rates for many ORIs in small parallel rounds. Failed ORIs are omitted."""
     if kind not in OFFENSE_CODES:
         raise ValueError(f"unknown offense kind: {kind}")
+    if http is None:
+        with requests.Session() as session:
+            return _fetch_offenses_many(
+                agency_names, year, key, kind, session.get, workers, rounds
+            )
+    return _fetch_offenses_many(agency_names, year, key, kind, http, workers, rounds)
+
+
+def _fetch_offenses_many(
+    agency_names: dict[str, str],
+    year: int,
+    key: str,
+    kind: str,
+    http,
+    workers: int,
+    rounds: int,
+) -> dict[str, dict]:
     pending = sorted(agency_names)
     results: dict[str, dict] = {}
-    for round_index in range(rounds):
+    workers = max(1, min(int(workers), 8))
+    for round_index in range(max(1, int(rounds))):
         if not pending:
             break
 
@@ -213,20 +267,22 @@ def fetch_offenses_many(
                     kind=kind,
                     http=http,
                     attempts=1,
-                )
+                ), True
+            except net.HttpRequestError as exc:
+                return ori, None, exc.retryable
             except Exception:
-                return ori, None
+                return ori, None, False
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             outcomes = list(pool.map(one, pending))
         pending = []
-        for ori, result in outcomes:
-            if result is None:
-                pending.append(ori)
-            else:
+        for ori, result, retryable in outcomes:
+            if result is not None:
                 results[ori] = result
-        if pending and round_index < rounds - 1:
-            time.sleep(2)
+            elif retryable:
+                pending.append(ori)
+        if pending and round_index < int(rounds) - 1:
+            time.sleep(net.backoff_delay(round_index, base=1.0, cap=10.0, rand=random.random))
     return results
 
 
@@ -234,9 +290,9 @@ def fetch_violent_many(
     agency_names: dict[str, str],
     year: int,
     key: str,
-    http=requests.get,
-    workers: int = 64,
-    rounds: int = 8,
+    http=None,
+    workers: int = 6,
+    rounds: int = 4,
 ) -> dict[str, dict]:
     return fetch_offenses_many(
         agency_names,
@@ -253,9 +309,9 @@ def fetch_property_many(
     agency_names: dict[str, str],
     year: int,
     key: str,
-    http=requests.get,
-    workers: int = 64,
-    rounds: int = 8,
+    http=None,
+    workers: int = 6,
+    rounds: int = 4,
 ) -> dict[str, dict]:
     return fetch_offenses_many(
         agency_names,

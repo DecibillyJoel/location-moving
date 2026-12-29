@@ -9,6 +9,8 @@ from pathlib import Path
 
 import requests
 
+from tool import files, net
+
 URL = "https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2023/delineation-files/list1_2023.xlsx"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 COLUMNS = (
@@ -69,22 +71,25 @@ def parse_delineation(data: bytes) -> list[dict]:
     return result
 
 
-def ensure_delineation(path: Path, http=requests.get) -> Path:
+def ensure_delineation(path: Path, http=None) -> Path:
     path = Path(path)
     if path.exists() and path.stat().st_size > 0:
         return path
+    if http is None:
+        http = requests.get
     path.parent.mkdir(parents=True, exist_ok=True)
-    response = http(URL, timeout=120)
-    try:
-        response.raise_for_status()
-    except Exception:
-        status = getattr(response, "status_code", "error")
-        raise RuntimeError(f"CBSA delineation download failed: HTTP {status}") from None
-    path.write_bytes(response.content)
+    response = net.request_with_retry(
+        URL,
+        http=http,
+        kwargs={"timeout": 120},
+        attempts=2,
+        label="CBSA delineation download",
+    )
+    files.atomic_write_bytes(path, response.content)
     return path
 
 
-def fetch_counties(path: Path, http=requests.get) -> list[dict]:
+def fetch_counties(path: Path, http=None) -> list[dict]:
     data = ensure_delineation(path, http=http).read_bytes()
     try:
         return parse_delineation(data)

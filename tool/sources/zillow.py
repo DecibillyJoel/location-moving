@@ -1,9 +1,12 @@
 """Zillow 1-bedroom asking rents through the Apify actor."""
 from __future__ import annotations
 
+import math
 import re
 
 import requests
+
+from tool import net
 
 ACTOR_URL = "https://api.apify.com/v2/acts/igolaizola~zillow-scraper-ppe/run-sync-get-dataset-items"
 COST_PER_RESULT = 0.0009
@@ -53,7 +56,10 @@ def pick_prices(items: list[dict]) -> list[dict]:
             price = item.get("price.value")
         if isinstance(price, bool) or not isinstance(price, (int, float)):
             continue
-        rows.append({"price": float(price), "url": item.get("url")})
+        value = float(price)
+        if not math.isfinite(value) or value <= 0:
+            continue
+        rows.append({"price": value, "url": net.clean_url(item.get("url"))})
     rows.sort(key=lambda row: row["price"])
     return rows
 
@@ -73,19 +79,22 @@ def row_for(geoid: str, items: list[dict], fetched_at: str) -> dict:
     }
 
 
-def fetch_place_rentals(place_name: str, state: str, key: str, http=requests.post, timeout: int = 200) -> list[dict]:
-    response = http(
+def fetch_place_rentals(place_name: str, state: str, key: str, http=None, timeout: int = 200) -> list[dict]:
+    if http is None:
+        http = requests.post
+    response = net.request_with_retry(
         ACTOR_URL,
-        json=actor_input(place_name, state),
-        headers={"Authorization": f"Bearer {key}"},
-        params={"timeout": 180},
-        timeout=timeout,
+        http=http,
+        kwargs={
+            "json": actor_input(place_name, state),
+            "headers": {"Authorization": f"Bearer {key}"},
+            "params": {"timeout": 180},
+            "timeout": timeout,
+        },
+        attempts=1,
+        label="Apify request",
+        secrets=(key,),
     )
-    try:
-        response.raise_for_status()
-    except Exception:
-        status = getattr(response, "status_code", "error")
-        raise RuntimeError(f"Apify request failed: HTTP {status}") from None
     try:
         items = response.json()
     except ValueError:

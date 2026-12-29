@@ -143,3 +143,16 @@ class ZillowTests(unittest.TestCase):
                 "SECRETKEY",
                 http=lambda url, **kwargs: FakeResponse(payload={"error": "x"}),
             )
+
+    def test_pick_prices_rejects_non_finite_non_positive_and_bad_urls(self):
+        items = [
+            {"_type": "property", "bedrooms": 1, "price": {"value": float("nan")}, "url": "https://z/nan"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": float("inf")}, "url": "https://z/inf"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": 0}, "url": "https://z/zero"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": -5}, "url": "https://z/neg"},
+            {"_type": "property", "bedrooms": 1, "price": {"value": 800}, "url": "javascript:alert(1)"},
+        ]
+        self.assertEqual(
+            zillow.pick_prices(items),
+            [{"price": 800.0, "url": None}],
+        )

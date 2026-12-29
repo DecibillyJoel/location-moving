@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import threading
 from pathlib import Path
 
+from tool import net, paths
 from tool.providers import ProviderError, read_table, render_command, run_command
 
-DEFAULT_LOOKUP_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "crime_lookup.json"
+DEFAULT_LOOKUP_FILE = paths.default_crime_lookup()
 RESULT_ALIASES = {
     "rate_per_100k": "violent_rate_per_100k",
     "population": "violent_population",
@@ -147,9 +149,7 @@ def _number(value) -> int | float | None:
 
 
 def _clean_text(value, limit: int) -> str | None:
-    if not isinstance(value, str):
-        return None
-    return value[:limit]
+    return net.clean_text(value, limit)
 
 
 def _parse_kind(data: dict, prefix: str) -> dict:
@@ -157,6 +157,10 @@ def _parse_kind(data: dict, prefix: str) -> dict:
     population = _number(data.get(f"{prefix}_population"))
     crimes_count = int(crimes) if crimes is not None else None
     population_count = int(population) if population is not None else None
+    if crimes_count is not None and crimes_count < 0:
+        raise ValueError("crime web crime count is negative")
+    if population_count is not None and population_count < 0:
+        raise ValueError("crime web population is negative")
     raw_rate = data.get(f"{prefix}_rate_per_100k")
     if isinstance(raw_rate, float) and not math.isfinite(raw_rate):
         raise ValueError("crime web rate is not finite")
@@ -165,7 +169,7 @@ def _parse_kind(data: dict, prefix: str) -> dict:
     if (
         crimes_count is not None
         and population_count is not None
-        and crimes_count > 0
+        and crimes_count >= 0
         and population_count > 0
     ):
         rate_per_100k = round(crimes_count / population_count * 100000, 1)
@@ -174,9 +178,7 @@ def _parse_kind(data: dict, prefix: str) -> dict:
     scope = data.get(f"{prefix}_scope")
     if scope not in SCOPES:
         scope = None
-    source_url = data.get(f"{prefix}_source_url")
-    if not isinstance(source_url, str) or not source_url.startswith(("http://", "https://")):
-        source_url = None
+    source_url = net.clean_url(data.get(f"{prefix}_source_url"))
     return {
         f"{prefix}_crimes": crimes_count,
         f"{prefix}_population": population_count,
@@ -238,30 +240,77 @@ def _json_command(command: list[str]) -> list[str]:
     return cmd
 
 
+MAX_NOISE_CHARS = 4096
+MAX_ANSWER_CHARS = 200000
+
+
+class _Noise:
+    """Keep only a bounded tail of non-JSON process output."""
+
+    def __init__(self, limit: int = MAX_NOISE_CHARS):
+        self.limit = limit
+        self.parts: list[str] = []
+        self.size = 0
+
+    def add(self, line: str) -> None:
+        text = net.scrub_secrets(line.rstrip())
+        if not text:
+            return
+        self.parts.append(text)
+        self.size += len(text) + 1
+        while self.size > self.limit and len(self.parts) > 1:
+            removed = self.parts.pop(0)
+            self.size -= len(removed) + 1
+        if len(self.parts) == 1 and len(self.parts[0]) > self.limit:
+            self.parts[0] = self.parts[0][-self.limit :]
+            self.size = len(self.parts[0]) + 1
+
+    def text(self) -> str:
+        return " ".join(self.parts).strip()
+
+
 def default_runner(
     command: list[str], timeout: int, max_turns: int = MAX_TURNS
 ) -> str:
     cmd = _json_command(command)
-    process = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
-    )
+    try:
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            start_new_session=(os.name == "posix"),
+            env=net.clean_child_env(),
+        )
+    except FileNotFoundError:
+        raise RuntimeError(f"command not found: {cmd[0]}") from None
+    except PermissionError:
+        raise RuntimeError(f"command is not executable: {cmd[0]}") from None
+    except OSError as exc:
+        raise RuntimeError(f"command failed to start: {type(exc).__name__}") from None
     expired = threading.Event()
+    state = {"done": False}
+    lock = threading.Lock()
 
     def on_timeout() -> None:
-        expired.set()
-        process.kill()
+        with lock:
+            if state["done"]:
+                return
+            expired.set()
+            net.kill_process_tree(process)
 
     timer = threading.Timer(timeout, on_timeout)
     timer.start()
     turns = 0
     answers: list[str] = []
-    noise: list[str] = []
+    noise = _Noise()
     capped = False
     try:
         for line in process.stdout or ():
             event = _json_event(line)
             if event is None:
-                noise.append(line.rstrip())
+                noise.add(line)
                 continue
             if event.get("type") != "turn_end":
                 continue
@@ -270,15 +319,23 @@ def default_runner(
             if message.get("stopReason") == "stop":
                 text = _assistant_text(message)
                 if text:
-                    answers.append(text)
+                    answers.append(text[:MAX_ANSWER_CHARS])
+                    if len(answers) > 3:
+                        answers = answers[-3:]
             if turns >= max_turns:
                 capped = True
                 break
     finally:
-        timer.cancel()
+        with lock:
+            state["done"] = True
+            timer.cancel()
         if process.poll() is None:
-            process.kill()
-        process.wait()
+            net.kill_process_tree(process)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            net.kill_process_tree(process)
+            process.wait()
         if process.stdout is not None:
             process.stdout.close()
     if expired.is_set():
@@ -286,10 +343,10 @@ def default_runner(
     if capped:
         raise RuntimeError(f"pi stopped after {max_turns} turns")
     if process.returncode != 0:
-        detail = " ".join(noise).strip()[:200]
+        detail = noise.text()[:200]
         raise RuntimeError(f"pi exited with status {process.returncode}: {detail}")
     if not answers:
-        detail = " ".join(noise).strip()[:200]
+        detail = noise.text()[:200]
         raise RuntimeError(f"pi returned no answer: {detail}")
     return answers[-1]
 
@@ -342,17 +399,20 @@ class FileProvider(BaseProvider):
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self._records: list[dict] | None = None
+        self._lock = threading.Lock()
 
     def _load(self) -> list[dict]:
         if self._records is None:
-            records = []
-            for row in read_table(self.path):
-                data = dict(row)
-                for source, target in RESULT_ALIASES.items():
-                    if data.get(target) is None and data.get(source) is not None:
-                        data[target] = data[source]
-                records.append(data)
-            self._records = records
+            with self._lock:
+                if self._records is None:
+                    records = []
+                    for row in read_table(self.path):
+                        data = dict(row)
+                        for source, target in RESULT_ALIASES.items():
+                            if data.get(target) is None and data.get(source) is not None:
+                                data[target] = data[source]
+                        records.append(data)
+                    self._records = records
         return self._records
 
     @staticmethod
@@ -376,11 +436,15 @@ class FileProvider(BaseProvider):
                 return parse_data(picked)
         full = _name_key(place_name)
         city = full.split(",")[0].strip()
-        state_key = str(state or "").upper()
+        state_key = str(state or "").strip().upper()
+        geoid_key = str(geoid or "").strip()
         by_name = []
         for row in records:
-            row_state = str(row.get("state") or "").upper()
-            if row_state and row_state != state_key:
+            row_state = str(row.get("state") or "").strip().upper()
+            if state_key and row_state != state_key:
+                continue
+            row_geoid = str(row.get("geoid") or "").strip()
+            if geoid_key and row_geoid and row_geoid != geoid_key:
                 continue
             row_name = _name_key(row.get("name") or row.get("place") or row.get("place_name"))
             if row_name in {full, city} or row_name.split(",")[0].strip() == city:
@@ -453,7 +517,7 @@ def build_provider(settings: dict) -> BaseProvider:
     mode = settings.get("provider", "file")
     timeout = int(settings.get("timeout", 180))
     if mode == "file":
-        return FileProvider(settings.get("file") or DEFAULT_LOOKUP_FILE)
+        return FileProvider(settings.get("file") or paths.default_crime_lookup())
     if mode == "command":
         template = settings.get("command")
         if not template:

@@ -89,3 +89,17 @@ class ConfigTests(unittest.TestCase):
             path = self._write(d, "[amenities]\ncafes = 3\n")
             with self.assertRaises(config.ConfigError):
                 config.load_config(path)
+
+    def test_non_finite_numbers_raise(self):
+        for text in ("[weights]\nrent = nan\n", "[scoring]\nrent_zero_share = inf\n"):
+            with tempfile.TemporaryDirectory() as d:
+                path = self._write(d, text)
+                with self.assertRaises(config.ConfigError):
+                    config.load_config(path)
+
+    def test_timeout_must_be_positive_integer(self):
+        for value in ("0", "-5", "1.5", '""'):
+            with tempfile.TemporaryDirectory() as d:
+                path = self._write(d, f"[crime_web]\ntimeout = {value}\n")
+                with self.assertRaises(config.ConfigError):
+                    config.load_config(path)

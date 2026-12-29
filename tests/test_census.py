@@ -85,3 +85,24 @@ class CensusTests(unittest.TestCase):
 
             got = census.load_gazetteer(cache, http=fail)
             self.assertEqual(got["4261000"], (40.44, -80.0, 58.34))
+
+    def test_fetch_places_transport_error_hides_key_and_url(self):
+        from unittest import mock
+
+        def http(url, **kwargs):
+            raise ConnectionError(f"failed {url}?key=SECRETKEY SECRETKEY")
+
+        with mock.patch("tool.net.time.sleep"):
+            with self.assertRaises(RuntimeError) as ctx:
+                census.fetch_places("42", "SECRETKEY", http=http)
+        self.assertNotIn("SECRETKEY", str(ctx.exception))
+        self.assertNotIn("https://", str(ctx.exception))
+
+    def test_load_gazetteer_invalid_archive_raises_clean_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / "gazetteer.csv"
+            with self.assertRaises(RuntimeError) as ctx:
+                census.load_gazetteer(
+                    cache, http=lambda *a, **k: FakeResponse(content=b"not a zip")
+                )
+            self.assertIn("invalid", str(ctx.exception))

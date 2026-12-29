@@ -1,7 +1,9 @@
 """Ookla Open Data measured fixed-broadband tiles."""
 from __future__ import annotations
 
+import datetime as dt
 import math
+import re
 from pathlib import Path
 
 import pyarrow as pa
@@ -9,6 +11,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import requests
 
+from tool import net
 from tool.geo import haversine_km
 
 BASE_URL = (
@@ -86,75 +89,127 @@ def tiles_within_radius(lat: float, lon: float, radius_km: float = RADIUS_KM) ->
     return found
 
 
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def validate_date(date: str) -> str:
+    if not isinstance(date, str) or not DATE_RE.fullmatch(date):
+        raise ValueError(f"Ookla date must be YYYY-MM-DD: {date!r}")
+    try:
+        dt.date.fromisoformat(date)
+    except ValueError:
+        raise ValueError(f"Ookla date is not a valid calendar date: {date!r}") from None
+    return date
+
+
 def file_url(date: str) -> str:
+    validate_date(date)
     year, month = date.split("-")[:2]
     quarter = (int(month) - 1) // 3 + 1
     return BASE_URL.format(year=year, quarter=quarter, date=date)
 
 
 def tile_filename(date: str) -> str:
+    validate_date(date)
     return f"{date}_performance_fixed_tiles.parquet"
 
 
-def ensure_tiles(date: str, directory: Path, http=requests.get) -> Path:
+def ensure_tiles(date: str, directory: Path, http=None) -> Path:
+    validate_date(date)
+    if http is None:
+        http = requests.get
+    directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / tile_filename(date)
     if path.exists() and path.stat().st_size > 0:
         return path
-    try:
-        response = http(file_url(date), stream=True, timeout=600)
-    except Exception as exc:
-        raise RuntimeError(f"Ookla tile download failed: {type(exc).__name__}") from None
-    try:
-        response.raise_for_status()
-    except Exception:
-        status = getattr(response, "status_code", "error")
-        raise RuntimeError(f"Ookla tile download failed: HTTP {status}") from None
+    response = net.request_with_retry(
+        file_url(date),
+        http=http,
+        kwargs={"stream": True, "timeout": 600},
+        attempts=2,
+        label="Ookla tile download",
+    )
     partial = path.with_suffix(".part")
-    with partial.open("wb") as handle:
-        for chunk in response.iter_content(chunk_size=1 << 20):
-            handle.write(chunk)
-    partial.replace(path)
+    try:
+        with partial.open("wb") as handle:
+            for chunk in response.iter_content(chunk_size=1 << 20):
+                if chunk:
+                    handle.write(chunk)
+        partial.replace(path)
+    except BaseException:
+        try:
+            partial.unlink()
+        except OSError:
+            pass
+        raise
+    finally:
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
     return path
+
+
+def _finite(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 def read_tiles(path: Path, quadkeys: set[str]) -> dict[str, dict]:
     if not quadkeys:
         return {}
-    table = pq.read_table(path, columns=list(COLUMNS))
-    column = pc.cast(table["quadkey"], pa.string())
-    mask = pc.is_in(column, value_set=pa.array(sorted(quadkeys), type=pa.string()))
-    filtered = table.filter(mask)
-    tiles = {}
-    for quadkey, d_kbps, u_kbps, lat_ms, tests in zip(
-        filtered["quadkey"].to_pylist(),
-        filtered["avg_d_kbps"].to_pylist(),
-        filtered["avg_u_kbps"].to_pylist(),
-        filtered["avg_lat_ms"].to_pylist(),
-        filtered["tests"].to_pylist(),
-    ):
-        if quadkey in tiles:
-            continue
-        tiles[quadkey] = {
-            "tests": tests or 0,
-            "lat_ms": lat_ms,
-            "d_kbps": d_kbps,
-            "u_kbps": u_kbps,
-        }
+    wanted = pa.array(sorted(quadkeys), type=pa.string())
+    tiles: dict[str, dict] = {}
+    parquet = pq.ParquetFile(path)
+    try:
+        for batch in parquet.iter_batches(batch_size=65536, columns=list(COLUMNS)):
+            table = pa.Table.from_batches([batch])
+            column = pc.cast(table["quadkey"], pa.string())
+            mask = pc.is_in(column, value_set=wanted)
+            filtered = table.filter(mask)
+            if filtered.num_rows == 0:
+                continue
+            for quadkey, d_kbps, u_kbps, lat_ms, tests in zip(
+                filtered["quadkey"].to_pylist(),
+                filtered["avg_d_kbps"].to_pylist(),
+                filtered["avg_u_kbps"].to_pylist(),
+                filtered["avg_lat_ms"].to_pylist(),
+                filtered["tests"].to_pylist(),
+            ):
+                if quadkey in tiles:
+                    continue
+                tests_value = _finite(tests)
+                tiles[quadkey] = {
+                    "tests": int(max(0, tests_value)) if tests_value is not None else 0,
+                    "lat_ms": _finite(lat_ms),
+                    "d_kbps": _finite(d_kbps),
+                    "u_kbps": _finite(u_kbps),
+                }
+    finally:
+        close = getattr(parquet, "close", None)
+        if callable(close):
+            close()
     return tiles
 
 
 def aggregate_place(tiles: list[dict]) -> dict | None:
-    total_tests = sum(tile.get("tests") or 0 for tile in tiles)
+    counts = []
+    for tile in tiles:
+        count = _finite(tile.get("tests"))
+        counts.append(int(max(0, count)) if count is not None else 0)
+    total_tests = sum(counts)
     if total_tests <= 0:
         return None
 
     def weighted(key: str) -> float | None:
         weighted_sum = 0.0
         weight = 0
-        for tile in tiles:
-            count = tile.get("tests") or 0
-            value = tile.get(key)
+        for tile, count in zip(tiles, counts):
+            value = _finite(tile.get(key))
             if count <= 0 or value is None:
                 continue
             weighted_sum += value * count
