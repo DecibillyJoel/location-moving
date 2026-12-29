@@ -25,9 +25,24 @@ The install adds a `places` command. You can also run the tool with `python3 -m 
 
 You can install the dependencies only with `pip install -r requirements.txt`.
 
+## Container
+
+The repo includes a `Containerfile` for Docker or Podman. The image installs the pinned dependencies and runs `places` as a non-root user. It stores no keys.
+
+Build and run it from the repo root:
+
+```sh
+docker build -t location-moving -f Containerfile .
+docker run --rm -v "$PWD/data:/work/data" -v "$PWD/reports:/work/reports" location-moving --help
+```
+
+The image sets `PLACES_HOME=/work`. Mount `data/` and `reports/` to keep the cache and reports on the host. Mount a config file at `/work/config.toml`. Pass keys with `--env-file .env` at run time. Do not put keys in the image.
+
 ## API Keys
 
 Copy `.env.example` to `.env`. Fill in your own values. The tool reads keys from the process environment and from `.env`. An environment variable overrides the same name in `.env`. Set `PLACES_ENV_FILE` to use a different key file path.
+
+Set `PLACES_HOME` to use a project home other than the current directory. The tool resolves `data/`, `config.toml`, and `.env` from `PLACES_HOME`. It warns when the env file has group or other permission bits set.
 
 Never commit `.env`. The repo ignores it.
 
@@ -63,7 +78,7 @@ The tool downloads source data when you run a fetch command. It keeps generated 
 - `verify-crime` writes lookup results to `data/places.sqlite`.
 - `rank` and `show` read only `data/places.sqlite`. They do not download data.
 
-All these paths are local caches. The repo ignores them. You can remove a cache file to force a new download.
+All these paths are local caches under the project home. The repo ignores them. You can remove a cache file to force a new download.
 
 ## Usage
 
@@ -91,6 +106,12 @@ python3 -m tool rank --help
 The default rent cap is 30% of gross pay. For $20 per hour at 40 hours per week, the cap is $1,040 per month. Use `--wage`, `--hours`, and `--rent-share` to change it.
 
 The `rank --exclude-zero-rent` option drops rows with a rent score of 0. It keeps rows with a missing rent value.
+
+The `rent` command estimates the maximum Apify cost before it calls the actor. It makes one search for each unique place search name. It uses the same result for places that share a search name. Set `--max-cost` to a dollar amount to stop the run when the estimate is higher. The tool stops before it reads the key or calls the actor.
+
+The tool validates state codes and numeric options. A bad state code or a bad numeric value prints an error and exits with status 2. A missing key, a missing config file, or a database error exits with status 1. The supported states are CT, DE, GA, MD, NJ, NC, PA, RI, SC, TN, and VA. A state list accepts commas and repeated codes.
+
+The tool retries temporary HTTP statuses and transport errors a bounded number of times. It honors `Retry-After` and uses capped jitter between retries. It does not retry a permanent 4xx status. It removes keys and secret query values from error messages. It removes key variables from child processes. It limits and cleans command output and lookup URLs.
 
 ## Configuration
 
@@ -121,6 +142,8 @@ The default weights are:
 The `[scoring]` table sets crime ramps, property crime ramps, the rent zero share, and the age and density ramps. The `[amenities]` table sets the count target for each amenity category. See `config.example.toml` for each value and its default.
 
 Well-roundedness is the lowest score among the metrics with a weight above zero. A missing metric counts as 0. The tool marks a row as `partial` when an active metric has no data.
+
+The ranked output keeps the FBI baseline rates in `violent_rate` and `property_rate`. It writes the web lookup rates to `crime_web_rate` and `property_crime_web_rate`. The score uses the web rate when it exists. It uses the FBI rate when the web rate is missing.
 
 ## Crime Lookup Providers
 

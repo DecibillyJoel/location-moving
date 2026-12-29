@@ -23,3 +23,5 @@ data/crime_lookup.json
 data/crime_lookup.csv
 
 reports/
+
+.superpowers/
