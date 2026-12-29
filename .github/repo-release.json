@@ -8,7 +8,7 @@
   },
   "build": {
     "nodeVersion": "22",
-    "install": "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -r requirements.txt build && .venv/bin/python -m pip install --no-deps -e .",
+    "install": "python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes -r requirements.txt -r requirements-build.txt && .venv/bin/python -m pip install --no-deps -e .",
     "test": ".venv/bin/python -m unittest discover -s tests",
     "build": ".venv/bin/python -m build",
     "pack": "",

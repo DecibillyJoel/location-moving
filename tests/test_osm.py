@@ -31,12 +31,18 @@ class FakeResponse:
 
 class OsmTests(unittest.TestCase):
     def test_slugs_cover_supported_states(self):
-        self.assertEqual(
-            set(osm.SLUGS),
-            {"CT", "DE", "GA", "MD", "NJ", "NC", "PA", "RI", "SC", "TN", "VA"},
-        )
+        expected = {
+            "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL",
+            "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME",
+            "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH",
+            "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI",
+            "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI",
+            "WY",
+        }
+        self.assertEqual(set(osm.SLUGS), expected)
         self.assertEqual(osm.SLUGS["PA"], "pennsylvania")
         self.assertEqual(osm.SLUGS["NJ"], "new-jersey")
+        self.assertEqual(osm.SLUGS["DC"], "district-of-columbia")
 
     def test_download_extract_writes_file_and_uses_state_url(self):
         with tempfile.TemporaryDirectory() as d:

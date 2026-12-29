@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_fetch = sub.add_parser("fetch", help="fetch data into the SQLite cache")
-    p_fetch.add_argument("--states", required=True)
+    p_fetch.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_fetch.add_argument("--db", default=default_db)
     p_fetch.add_argument("--gazetteer", default=str(paths.default_gazetteer()))
     p_fetch.add_argument("--crime-year", type=int, default=2024)
@@ -126,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.set_defaults(func=cmd_fetch)
 
     p_internet = sub.add_parser("internet", help="fetch FCC and Ookla internet data")
-    p_internet.add_argument("--states", required=True)
+    p_internet.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_internet.add_argument("--db", default=default_db)
     p_internet.add_argument("--ookla-dir", default=str(paths.default_ookla_dir()))
     p_internet.add_argument("--ookla-date", default=DEFAULT_OOKLA_DATE)
@@ -135,13 +135,13 @@ def main(argv: list[str] | None = None) -> int:
     p_access = sub.add_parser(
         "access", help="download OSM extracts and compute amenities and commutability"
     )
-    p_access.add_argument("--states", required=True)
+    p_access.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_access.add_argument("--db", default=default_db)
     p_access.add_argument("--osm-dir", default=str(paths.default_osm_dir()))
     p_access.set_defaults(func=cmd_access)
 
     p_rank = sub.add_parser("rank", help="score and rank cached places")
-    p_rank.add_argument("--states", required=True)
+    p_rank.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_rank.add_argument("--wage", type=float, default=20.0)
     p_rank.add_argument("--hours", type=float, default=40.0)
     p_rank.add_argument("--rent-share", type=float, default=0.30)
@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rank.set_defaults(func=cmd_rank)
 
     p_rent = sub.add_parser("rent", help="fetch zillow 1-bedroom asking rents for top places")
-    p_rent.add_argument("--states", required=True)
+    p_rent.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_rent.add_argument("--top", type=int, default=100)
     p_rent.add_argument("--wage", type=float, default=20.0)
     p_rent.add_argument("--hours", type=float, default=40.0)
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p_verify = sub.add_parser(
         "verify-crime", help="verify crime rates for top places with a lookup provider"
     )
-    p_verify.add_argument("--states", required=True)
+    p_verify.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_verify.add_argument("--top", type=int, default=100)
     p_verify.add_argument("--wage", type=float, default=20.0)
     p_verify.add_argument("--hours", type=float, default=40.0)
@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     p_refresh = sub.add_parser(
         "refresh-crime", help="refetch fbi crime summaries and quality fields for cached places"
     )
-    p_refresh.add_argument("--states", required=True)
+    p_refresh.add_argument("--states", default=state_meta.DEFAULT_STATES_TEXT)
     p_refresh.add_argument("--year", type=int, default=2024)
     p_refresh.add_argument("--db", default=default_db)
     p_refresh.set_defaults(func=cmd_refresh_crime)
