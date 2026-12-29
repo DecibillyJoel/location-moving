@@ -1,10 +1,22 @@
-"""Web-search lookup for violent and property crime rates through the pi CLI."""
+"""Crime rate lookup through pluggable file, command, pi, or disabled providers."""
 from __future__ import annotations
 
 import json
 import math
 import subprocess
 import threading
+from pathlib import Path
+
+from tool.providers import ProviderError, read_table, render_command, run_command
+
+DEFAULT_LOOKUP_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "crime_lookup.json"
+RESULT_ALIASES = {
+    "rate_per_100k": "violent_rate_per_100k",
+    "population": "violent_population",
+    "scope": "violent_scope",
+    "source_name": "violent_source_name",
+    "source_url": "violent_source_url",
+}
 
 TOOLS = "web_search,fetch_content,get_search_content,source_check"
 MAX_TURNS = 40
@@ -175,8 +187,7 @@ def _parse_kind(data: dict, prefix: str) -> dict:
     }
 
 
-def parse_result(text: str) -> dict:
-    data = _first_json(text)
+def parse_data(data: dict) -> dict:
     violent = _parse_kind(data, "violent")
     prop = _parse_kind(data, "property")
     notes = _clean_text(data.get("notes"), 500)
@@ -190,6 +201,10 @@ def parse_result(text: str) -> dict:
         "notes": notes if notes is not None else "",
         "status": "ok" if has_rate else "no_data",
     }
+
+
+def parse_result(text: str) -> dict:
+    return parse_data(_first_json(text))
 
 
 def _json_event(line: str) -> dict | None:
@@ -291,6 +306,164 @@ def lookup_place(
 ) -> dict:
     command = pi_command(pi_path, place_name, state, year, fbi_violent, fbi_property)
     return parse_result(runner(command, timeout))
+
+
+class BaseProvider:
+    mode = "none"
+
+    def lookup(
+        self,
+        geoid: str | None,
+        place_name: str,
+        state: str,
+        year: int,
+        fbi_violent: float | None = None,
+        fbi_property: float | None = None,
+    ) -> dict:
+        raise NotImplementedError
+
+
+class NoneProvider(BaseProvider):
+    mode = "none"
+
+    def lookup(self, geoid, place_name, state, year, fbi_violent=None, fbi_property=None) -> dict:
+        return parse_data({"notes": "crime lookup provider is none"})
+
+
+def _name_key(value) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
+class FileProvider(BaseProvider):
+    """Read crime rates from a local JSON or CSV lookup file."""
+
+    mode = "file"
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self._records: list[dict] | None = None
+
+    def _load(self) -> list[dict]:
+        if self._records is None:
+            records = []
+            for row in read_table(self.path):
+                data = dict(row)
+                for source, target in RESULT_ALIASES.items():
+                    if data.get(target) is None and data.get(source) is not None:
+                        data[target] = data[source]
+                records.append(data)
+            self._records = records
+        return self._records
+
+    @staticmethod
+    def _pick(candidates: list[dict], year: int) -> dict | None:
+        if not candidates:
+            return None
+        exact = [row for row in candidates if str(row.get("year") or "") == str(year)]
+        if exact:
+            return exact[0]
+        no_year = [row for row in candidates if row.get("year") in (None, "")]
+        if no_year:
+            return no_year[0]
+        return None
+
+    def lookup(self, geoid, place_name, state, year, fbi_violent=None, fbi_property=None) -> dict:
+        records = self._load()
+        if geoid:
+            by_geoid = [row for row in records if str(row.get("geoid") or "") == str(geoid)]
+            picked = self._pick(by_geoid, year)
+            if picked is not None:
+                return parse_data(picked)
+        full = _name_key(place_name)
+        city = full.split(",")[0].strip()
+        state_key = str(state or "").upper()
+        by_name = []
+        for row in records:
+            row_state = str(row.get("state") or "").upper()
+            if row_state and row_state != state_key:
+                continue
+            row_name = _name_key(row.get("name") or row.get("place") or row.get("place_name"))
+            if row_name in {full, city} or row_name.split(",")[0].strip() == city:
+                by_name.append(row)
+        picked = self._pick(by_name, year)
+        if picked is not None:
+            return parse_data(picked)
+        return parse_data({"notes": "no local crime record"})
+
+
+def command_context(
+    geoid: str | None,
+    place_name: str,
+    state: str,
+    year: int,
+    fbi_violent: float | None = None,
+    fbi_property: float | None = None,
+) -> dict[str, object]:
+    return {
+        "geoid": geoid or "",
+        "name": place_name,
+        "place": place_name,
+        "state": state,
+        "year": year,
+        "fbi_violent": "" if fbi_violent is None else f"{fbi_violent:.1f}",
+        "fbi_property": "" if fbi_property is None else f"{fbi_property:.1f}",
+        "prompt": build_prompt(place_name, state, year, fbi_violent, fbi_property),
+    }
+
+
+class CommandProvider(BaseProvider):
+    """Run a user command template that prints one result JSON object."""
+
+    mode = "command"
+
+    def __init__(self, template: str | list[str], timeout: int = 180):
+        self.template = template
+        self.timeout = timeout
+
+    def lookup(self, geoid, place_name, state, year, fbi_violent=None, fbi_property=None) -> dict:
+        context = command_context(geoid, place_name, state, year, fbi_violent, fbi_property)
+        command = render_command(self.template, context)
+        return parse_result(run_command(command, self.timeout))
+
+
+class PiProvider(BaseProvider):
+    """Optional adapter that runs the pi CLI with web tools."""
+
+    mode = "pi"
+
+    def __init__(self, pi_path: str = "pi", timeout: int = 180, runner=default_runner):
+        self.pi_path = pi_path
+        self.timeout = timeout
+        self.runner = runner
+
+    def lookup(self, geoid, place_name, state, year, fbi_violent=None, fbi_property=None) -> dict:
+        return lookup_place(
+            place_name,
+            state,
+            year,
+            fbi_violent,
+            fbi_property,
+            pi_path=self.pi_path,
+            timeout=self.timeout,
+            runner=self.runner,
+        )
+
+
+def build_provider(settings: dict) -> BaseProvider:
+    mode = settings.get("provider", "file")
+    timeout = int(settings.get("timeout", 180))
+    if mode == "file":
+        return FileProvider(settings.get("file") or DEFAULT_LOOKUP_FILE)
+    if mode == "command":
+        template = settings.get("command")
+        if not template:
+            raise ProviderError("crime_web.command is required when provider is command")
+        return CommandProvider(template, timeout=timeout)
+    if mode == "pi":
+        return PiProvider(settings.get("pi_path", "pi"), timeout=timeout)
+    if mode == "none":
+        return NoneProvider()
+    raise ProviderError(f"unknown crime lookup provider: {mode}")
 
 
 def row_for(geoid: str, year: int, result: dict, fetched_at: str) -> dict:

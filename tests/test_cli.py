@@ -1061,7 +1061,7 @@ class CliTests(unittest.TestCase):
                 code = cli.main(
                     [
                         "verify-crime", "--states", "PA", "--db", str(db),
-                        "--min-pop", "0", "--year", "2024",
+                        "--min-pop", "0", "--year", "2024", "--provider", "pi",
                     ]
                 )
             self.assertEqual(code, 0)
@@ -1151,7 +1151,10 @@ class CliTests(unittest.TestCase):
                 cli.crime_web, "lookup_place", return_value=result
             ), redirect_stdout(io.StringIO()):
                 code = cli.main(
-                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--provider", "pi",
+                    ]
                 )
             self.assertEqual(code, 0)
             conn = store.connect(db)
@@ -1176,7 +1179,7 @@ class CliTests(unittest.TestCase):
                 code = cli.main(
                     [
                         "verify-crime", "--states", "PA", "--db", str(db),
-                        "--min-pop", "0", "--refresh",
+                        "--min-pop", "0", "--refresh", "--provider", "pi",
                     ]
                 )
             self.assertEqual(code, 0)
@@ -1222,7 +1225,10 @@ class CliTests(unittest.TestCase):
                 cli.crime_web, "lookup_place", side_effect=fake_lookup
             ), redirect_stdout(out):
                 code = cli.main(
-                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--provider", "pi",
+                    ]
                 )
             self.assertEqual(code, 0)
             self.assertIn(
@@ -1257,7 +1263,10 @@ class CliTests(unittest.TestCase):
                 cli.crime_web, "lookup_place", side_effect=AssertionError("no call")
             ):
                 code = cli.main(
-                    ["verify-crime", "--states", "PA", "--db", str(db), "--min-pop", "0"]
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--provider", "pi",
+                    ]
                 )
             self.assertEqual(code, 1)
 
@@ -1918,3 +1927,404 @@ class CliTests(unittest.TestCase):
             self.assertEqual(alpha["property_rate"], 500.0)
             self.assertEqual(alpha["property_crimes"], 40)
             conn.close()
+
+
+class CliConfigAndProviderTests(unittest.TestCase):
+    def _seed_full_db(self, path):
+        from tool import store
+
+        conn = store.connect(path)
+        store.upsert(
+            conn,
+            "places",
+            [
+                {
+                    "geoid": "4261000",
+                    "state": "PA",
+                    "name": "Pittsburgh city, Pennsylvania",
+                    "lat": 40.44,
+                    "lon": -80.0,
+                    "population": 300000,
+                    "land_area_sqmi": 25.0,
+                    "median_rent": 1200.0,
+                    "median_income": 60000.0,
+                    "median_age": 32.5,
+                    "acs_year": "2024",
+                }
+            ],
+            ("geoid",),
+        )
+        store.upsert(
+            conn,
+            "walkability",
+            [
+                {
+                    "geoid": "4261000",
+                    "nat_walk_ind": 1.0,
+                    "block_group": "420031001001",
+                    "transit_dist_m": 200.0,
+                    "transit_freq": 20.0,
+                }
+            ],
+            ("geoid",),
+        )
+        store.upsert(
+            conn,
+            "amenities",
+            [
+                {
+                    "geoid": "4261000",
+                    "coffee": 5,
+                    "food_drink": 10,
+                    "shops": 8,
+                    "fitness": 2,
+                    "parks": 2,
+                    "entertainment": 2,
+                    "nightlife": 3,
+                    "social": 2,
+                    "music": 1,
+                    "gaming": 1,
+                    "tech": 1,
+                    "nerd": 1,
+                    "essentials": 5,
+                    "grocery_walk_m": 400.0,
+                    "pharmacy_walk_m": 400.0,
+                    "transit_walk_m": 240.0,
+                }
+            ],
+            ("geoid",),
+        )
+        store.upsert(
+            conn,
+            "crime",
+            [
+                {
+                    "geoid": "4261000",
+                    "ori": "PA0260100",
+                    "agency_name": "Pittsburgh Police",
+                    "agency_type": "City",
+                    "crime_scope": "city",
+                    "violent_crimes": 300,
+                    "agency_population": 300000,
+                    "violent_rate": 100.0,
+                    "year": "2024",
+                    "months_reported": 12,
+                    "participated_population": 300000,
+                    "property_crimes": 1200,
+                    "property_rate": 400.0,
+                    "property_months_reported": 12,
+                    "property_participated_population": 300000,
+                }
+            ],
+            ("geoid",),
+        )
+        store.upsert(
+            conn,
+            "internet",
+            [
+                {
+                    "geoid": "4261000",
+                    "wired_share": 0.95,
+                    "fast_share": 0.90,
+                    "latency_ms": 25.0,
+                    "download_kbps": 300000.0,
+                    "upload_kbps": 20000.0,
+                    "tests": 500,
+                }
+            ],
+            ("geoid",),
+        )
+        store.upsert(
+            conn,
+            "fmr",
+            [{"county_fips": "42003", "state": "PA", "fmr_1br": 1146.0, "fmr_2br": 1389.0, "year": "2027"}],
+            ("county_fips",),
+        )
+        store.upsert(
+            conn,
+            "county_cbsa",
+            [
+                {
+                    "county_fips": "42003",
+                    "cbsa_code": "38300",
+                    "cbsa_title": "Pittsburgh, PA",
+                    "cbsa_type": "Metropolitan Statistical Area",
+                }
+            ],
+            ("county_fips",),
+        )
+        store.upsert(
+            conn,
+            "rpp_parts",
+            [
+                {
+                    "geo_fips": "38300",
+                    "level": "msa",
+                    "name": "Pittsburgh, PA",
+                    "goods": 98.0,
+                    "utilities": 98.0,
+                    "services_other": 98.0,
+                    "year": "2024",
+                }
+            ],
+            ("level", "geo_fips"),
+        )
+        conn.close()
+
+    def _seed_simple_place(self, path):
+        from tool import store
+
+        conn = store.connect(path)
+        store.upsert(
+            conn,
+            "places",
+            [
+                {
+                    "geoid": "4219576",
+                    "state": "PA",
+                    "name": "Dormont borough, Pennsylvania",
+                    "lat": 40.39,
+                    "lon": -80.03,
+                    "population": 8000,
+                    "land_area_sqmi": 1.5,
+                    "median_rent": 1106.0,
+                    "median_income": 60000.0,
+                    "median_age": 35.0,
+                    "acs_year": "2024",
+                }
+            ],
+            ("geoid",),
+        )
+        conn.close()
+
+    def test_rank_config_disables_metric_from_total_and_well_roundedness(self):
+        import contextlib
+        import csv
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from tool import cli, config, score
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            self._seed_full_db(db)
+            config_path = Path(d) / "config.toml"
+            config_path.write_text("[weights]\nwalkability = 0\n", encoding="utf-8")
+            cfg = config.load_config(config_path)
+            out_all = Path(d) / "all.csv"
+            out_off = Path(d) / "off.csv"
+            args = ["rank", "--states", "PA", "--min-pop", "0", "--wage", "18", "--db", str(db)]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code_all = cli.main(args + ["--out", str(out_all)])
+                code_off = cli.main(args + ["--out", str(out_off), "--config", str(config_path)])
+            self.assertEqual(code_all, 0)
+            self.assertEqual(code_off, 0)
+            base = list(csv.DictReader(out_all.open()))[0]
+            got = list(csv.DictReader(out_off.open()))[0]
+            self.assertEqual(float(base["walkability_score"]), 0.0)
+            self.assertEqual(float(base["well_roundedness_score"]), 0.0)
+            self.assertGreater(float(got["well_roundedness_score"]), 0.0)
+            expected = (
+                float(got["well_roundedness_score"]) * cfg.weights["well_roundedness"]
+                + float(got["rent_score"]) * cfg.weights["rent"]
+                + float(got["crime_score"]) * cfg.weights["crime"]
+                + float(got["property_crime_score"]) * cfg.weights["property_crime"]
+                + float(got["cost_of_living_score"]) * cfg.weights["cost_of_living"]
+                + float(got["commutability_score"]) * cfg.weights["commutability"]
+                + float(got["internet_score"]) * cfg.weights["internet"]
+                + float(got["amenities_score"]) * cfg.weights["amenities"]
+                + float(got["demographics_score"]) * cfg.weights["demographics"]
+            )
+            self.assertAlmostEqual(float(got["total_score"]), expected, delta=0.2)
+            self.assertGreater(float(got["total_score"]), float(base["total_score"]))
+
+    def test_rank_missing_disabled_metric_is_not_partial(self):
+        from tool import cli, score
+
+        weights = dict(score.DEFAULT_WEIGHTS)
+        weights["crime"] = 0.0
+        place = dict(PITTSBURGH, violent_rate=None, crime_web_rate=None)
+        rows = cli.build_rank_rows(
+            [place], wage=18, hours=40, rent_share=0.30, weights=weights
+        )
+        self.assertFalse(rows[0]["partial"])
+
+    def test_rank_scoring_params_from_config_change_score(self):
+        import tempfile
+        from pathlib import Path
+
+        from tool import cli, config
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "config.toml"
+            path.write_text(
+                "[scoring]\ncrime_rate_plateau = 50\ncrime_rate_ceiling = 150\n",
+                encoding="utf-8",
+            )
+            cfg = config.load_config(path)
+        place = dict(PITTSBURGH, violent_rate=100.0)
+        default = cli.build_rank_rows([place], 18, 40, 0.30)[0]
+        got = cli.build_rank_rows([place], 18, 40, 0.30, params=cfg.params)[0]
+        self.assertEqual(default["crime_score"], 100.0)
+        self.assertAlmostEqual(got["crime_score"], 50.0, places=1)
+
+    def test_verify_crime_file_provider_from_config(self):
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            self._seed_simple_place(db)
+            lookup = Path(d) / "lookup.json"
+            lookup.write_text(
+                json.dumps(
+                    [
+                        {
+                            "geoid": "4219576",
+                            "year": "2024",
+                            "violent_crimes": 8,
+                            "violent_population": 8000,
+                            "property_rate_per_100k": 500.0,
+                            "status": "ok",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            config_path = Path(d) / "config.toml"
+            config_path.write_text(
+                '[crime_web]\nprovider = "file"\nfile = "lookup.json"\n', encoding="utf-8"
+            )
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.shutil, "which", side_effect=AssertionError("no pi lookup")
+            ), mock.patch.object(
+                cli.crime_web, "lookup_place", side_effect=AssertionError("no pi lookup")
+            ), redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--year", "2024", "--config", str(config_path),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("crime web: fetched 1, failed 0, skipped 0, ok 1, no_data 0", out.getvalue())
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '4219576'").fetchone())
+            self.assertEqual(row["rate_per_100k"], 100.0)
+            self.assertEqual(row["property_rate_per_100k"], 500.0)
+            self.assertEqual(row["status"], "ok")
+            conn.close()
+
+    def test_verify_crime_command_provider(self):
+        import io
+        import sys
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            self._seed_simple_place(db)
+            script = Path(d) / "lookup.py"
+            script.write_text(
+                "import json, sys\n"
+                "print(json.dumps({'violent_rate_per_100k': float(sys.argv[1]), "
+                "'violent_source_name': sys.argv[2]}))\n",
+                encoding="utf-8",
+            )
+            command = f"{sys.executable} {script} 250 {{geoid}}"
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--provider", "command", "--command", command,
+                    ]
+                )
+            self.assertEqual(code, 0)
+            conn = store.connect(db)
+            row = dict(conn.execute("SELECT * FROM crime_web WHERE geoid = '4219576'").fetchone())
+            self.assertEqual(row["rate_per_100k"], 250.0)
+            self.assertEqual(row["source_name"], "4219576")
+            conn.close()
+
+    def test_verify_crime_missing_lookup_file_skips_without_pi(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+        from unittest import mock
+
+        from tool import cli, store
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            self._seed_simple_place(db)
+            missing = Path(d) / "missing.json"
+            out = io.StringIO()
+            with mock.patch.object(
+                cli.shutil, "which", side_effect=AssertionError("no pi lookup")
+            ), redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--lookup-file", str(missing),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("crime web: lookup file not found:", out.getvalue())
+            conn = store.connect(db)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM crime_web").fetchone()[0], 0)
+            conn.close()
+
+    def test_verify_crime_provider_none_skips(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        from pathlib import Path
+
+        from tool import cli
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.sqlite"
+            self._seed_simple_place(db)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(
+                    [
+                        "verify-crime", "--states", "PA", "--db", str(db),
+                        "--min-pop", "0", "--provider", "none",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("crime web: provider is none", out.getvalue())
+
+    def test_missing_config_file_exits_one(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stderr
+        from pathlib import Path
+
+        from tool import cli
+
+        with tempfile.TemporaryDirectory() as d:
+            err = io.StringIO()
+            with redirect_stderr(err):
+                code = cli.main(
+                    [
+                        "rank", "--states", "PA", "--db", str(Path(d) / "t.sqlite"),
+                        "--config", str(Path(d) / "missing.toml"),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("config file not found", err.getvalue())

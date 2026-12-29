@@ -1,0 +1,119 @@
+"""Generic command and local-file helpers for pluggable lookup providers."""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+INT_FIELDS = ("_crimes", "_population")
+PLACEHOLDER_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+def render_command(template: str | list[str], context: dict[str, object]) -> list[str]:
+    """Fill placeholders in a command template. The command never runs through a shell."""
+    if isinstance(template, str):
+        tokens = shlex.split(template)
+    else:
+        tokens = list(template)
+    if not tokens:
+        raise ProviderError("command template is empty")
+    def replace(match: re.Match) -> str:
+        key = match.group(1)
+        if key not in context:
+            raise ProviderError(f"command template has unknown placeholder: {key}")
+        return str(context[key])
+
+    return [PLACEHOLDER_RE.sub(replace, str(token)) for token in tokens]
+
+
+def run_command(command: list[str], timeout: int) -> str:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        raise ProviderError(f"command not found: {command[0]}") from None
+    except PermissionError:
+        raise ProviderError(f"command is not executable: {command[0]}") from None
+    except subprocess.TimeoutExpired:
+        raise ProviderError(f"command timed out after {timeout}s") from None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[:200]
+        raise ProviderError(f"command exited with status {result.returncode}: {detail}")
+    return result.stdout
+
+
+def _number(value: str | None):
+    if value is None or not value.strip():
+        return None
+    text = value.strip()
+    if text.lower() in {"null", "none"}:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return value
+
+
+def normalize_record(row: dict) -> dict:
+    out = {}
+    for key, value in row.items():
+        if not isinstance(key, str):
+            continue
+        if isinstance(value, str):
+            text = value.strip()
+            if text == "" or text.lower() in {"null", "none"}:
+                out[key] = None
+                continue
+            if key == "year" or key in {"geoid", "state", "name", "place", "place_name"}:
+                out[key] = text
+                continue
+            if key.endswith(INT_FIELDS) or key.endswith("rate_per_100k") or key == "population":
+                number = _number(text)
+                out[key] = number
+                continue
+            out[key] = text
+        else:
+            out[key] = value
+    for key, value in list(out.items()):
+        if (
+            (key.endswith(INT_FIELDS) or key == "population")
+            and isinstance(value, float)
+            and math.isfinite(value)
+        ):
+            out[key] = int(value)
+    return out
+
+
+def read_table(path: str | Path) -> list[dict]:
+    """Read a list of records from a JSON or CSV lookup file."""
+    path = Path(path)
+    if not path.exists():
+        raise ProviderError(f"lookup file not found: {path}")
+    try:
+        if path.suffix.lower() == ".json":
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                rows = data
+            elif isinstance(data, dict) and isinstance(data.get("records"), list):
+                rows = data["records"]
+            elif isinstance(data, dict):
+                rows = []
+                for key, value in data.items():
+                    if isinstance(value, dict):
+                        rows.append({"geoid": key, **value})
+            else:
+                raise ProviderError(f"JSON lookup file must hold a list or object: {path}")
+            return [normalize_record(row) for row in rows if isinstance(row, dict)]
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            return [normalize_record(row) for row in csv.DictReader(handle)]
+    except ProviderError:
+        raise
+    except (OSError, ValueError, csv.Error) as exc:
+        raise ProviderError(f"cannot read lookup file {path}: {type(exc).__name__}: {exc}") from None

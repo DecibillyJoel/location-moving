@@ -1,0 +1,64 @@
+# Copy this file to config.toml and edit it.
+# Pass the file with --config PATH, or leave it at the repo root as config.toml.
+# All values are optional. An omitted value keeps the default.
+
+[weights]
+# Set a weight to 0 to remove the metric from the total and from well-roundedness.
+well_roundedness = 0.20
+rent = 0.20
+crime = 0.20
+property_crime = 0.10
+cost_of_living = 0.20
+commutability = 0.05
+internet = 0.0125
+amenities = 0.0125
+demographics = 0.0125
+walkability = 0.0125
+
+[scoring]
+# Violent crime score is 100 at or below the plateau and 0 at the ceiling.
+crime_rate_plateau = 150.0
+crime_rate_ceiling = 325.0
+# Property crime score is 100 at or below the plateau and 0 at the ceiling.
+property_crime_rate_plateau = 750.0
+property_crime_rate_ceiling = 1650.0
+# Rent score is 0 at this share of monthly wage.
+rent_zero_share = 0.50
+# Demographics age score is 100 from best_low to best_high.
+age_zero_low = 25.0
+age_best_low = 33.0
+age_best_high = 40.0
+age_zero_high = 50.0
+# Demographics density score is 100 from best_low to best_high.
+density_zero_low = 3000.0
+density_best_low = 6000.0
+density_best_high = 15000.0
+density_zero_high = 22000.0
+
+[amenities]
+# Count for each category that gives a full sub-score of 100.
+coffee = 5
+food_drink = 10
+shops = 8
+fitness = 2
+parks = 2
+entertainment = 2
+nightlife = 3
+social = 2
+music = 1
+gaming = 1
+tech = 1
+nerd = 1
+
+[crime_web]
+# Provider modes: file, command, pi, none.
+# file reads a JSON or CSV lookup file. command runs your own program.
+# pi uses the optional pi CLI adapter. none disables verification.
+provider = "file"
+# A relative path resolves from the config file directory.
+file = "data/crime_lookup.json"
+# Example command template. Placeholders: {geoid} {name} {state} {year}
+# {fbi_violent} {fbi_property} {prompt}. Use a list to skip the shell.
+# command = ["python3", "scripts/crime_lookup.py", "{geoid}", "{name}", "{state}", "{year}"]
+# timeout = 180
+# pi_path = "pi"

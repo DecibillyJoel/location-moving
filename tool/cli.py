@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from tool import keys, report, score, store
+from tool import config, keys, report, score, store
 from tool.sources import (
     bea,
     cbsa,
@@ -132,7 +132,9 @@ def _sub_scores(
     rent_cap: float,
     weights: dict[str, float] | None = None,
     zero_rent: float | None = None,
+    params: score.ScoreParams | None = None,
 ) -> dict:
+    p = params or score.ScoreParams()
     walk = record.get("nat_walk_ind")
     rent = _rent_value(record)[0]
     rate = _crime_value(record)[0]
@@ -140,7 +142,7 @@ def _sub_scores(
     cost_index = record.get("cost_index")
     cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
     has_access = record.get("coffee") is not None
-    amenities = score.amenity_score(record) if has_access else None
+    amenities = score.amenity_score(record, p) if has_access else None
     commutability = (
         score.commutability_score(
             record.get("grocery_walk_m"),
@@ -167,29 +169,40 @@ def _sub_scores(
         "demographics": score.demographics_score(
             record.get("median_age"),
             score.population_density(record.get("population"), record.get("land_area_sqmi")),
+            p,
         ),
-        "crime": score.crime_score(rate) if rate is not None else None,
+        "crime": score.crime_score(rate, p) if rate is not None else None,
         "property_crime": (
-            score.property_crime_score(prop_rate) if prop_rate is not None else None
+            score.property_crime_score(prop_rate, p) if prop_rate is not None else None
         ),
-        "rent": score.rent_score(rent, rent_cap, zero_rent) if rent is not None else None,
+        "rent": score.rent_score(rent, rent_cap, zero_rent, p) if rent is not None else None,
     }
     sub["well_roundedness"] = score.well_roundedness_score(sub, weights)
     return sub
 
 
 def _rent_candidates(
-    conn, states: list[str], wage: float, hours: float, rent_share: float, min_pop: int, top: int
+    conn,
+    states: list[str],
+    wage: float,
+    hours: float,
+    rent_share: float,
+    min_pop: int,
+    top: int,
+    weights: dict[str, float] | None = None,
+    params: score.ScoreParams | None = None,
 ) -> list[dict]:
+    weights = weights or score.DEFAULT_WEIGHTS
+    p = params or score.ScoreParams()
     rent_cap = score.rent_cap_for(wage, hours, rent_share)
-    zero_rent = score.rent_cap_for(wage, hours, score.RENT_ZERO_SHARE)
+    zero_rent = score.rent_cap_for(wage, hours, p.rent_zero_share)
     ranked = []
     for place in store.places(conn, states):
         record = dict(place)
         if (record.get("population") or 0) < min_pop:
             continue
-        sub = _sub_scores(record, rent_cap, score.DEFAULT_WEIGHTS, zero_rent)
-        ranked.append((round(score.available_total(sub), 2), record))
+        sub = _sub_scores(record, rent_cap, weights, zero_rent, p)
+        ranked.append((round(score.available_total(sub, weights), 2), record))
     ranked.sort(key=lambda item: item[0], reverse=True)
     return [record for _, record in ranked[:top]]
 
@@ -200,10 +213,12 @@ def build_rank_rows(
     hours: float,
     rent_share: float,
     weights: dict[str, float] | None = None,
+    params: score.ScoreParams | None = None,
 ) -> list[dict]:
     weights = weights or score.DEFAULT_WEIGHTS
+    p = params or score.ScoreParams()
     rent_cap = score.rent_cap_for(wage, hours, rent_share)
-    zero_rent = score.rent_cap_for(wage, hours, score.RENT_ZERO_SHARE)
+    zero_rent = score.rent_cap_for(wage, hours, p.rent_zero_share)
     rows = []
     for place in places:
         record = dict(place)
@@ -213,7 +228,7 @@ def build_rank_rows(
         cost_index = record.get("cost_index")
         cost_score = score.cost_of_living_score(cost_index) if cost_index is not None else None
         has_access = record.get("coffee") is not None
-        amenities = score.amenity_score(record) if has_access else None
+        amenities = score.amenity_score(record, p) if has_access else None
         commutability = (
             score.commutability_score(
                 record.get("grocery_walk_m"),
@@ -231,7 +246,7 @@ def build_rank_rows(
             record.get("latency_ms"),
             record.get("tests"),
         )
-        sub = _sub_scores(record, rent_cap, weights, zero_rent)
+        sub = _sub_scores(record, rent_cap, weights, zero_rent, p)
         if all(value is None for key, value in sub.items() if key != "well_roundedness"):
             continue
         density = score.population_density(
@@ -654,12 +669,21 @@ def cmd_access(args) -> int:
 
 
 def cmd_rent(args) -> int:
+    cfg = config.load_config(args.config)
     conn = store.connect(Path(args.db))
     states = _states(args.states)
     today = date.today()
     today_text = today.isoformat()
     candidates = _rent_candidates(
-        conn, states, args.wage, args.hours, args.rent_share, args.min_pop, args.top
+        conn,
+        states,
+        args.wage,
+        args.hours,
+        args.rent_share,
+        args.min_pop,
+        args.top,
+        weights=cfg.weights,
+        params=cfg.params,
     )
     selected = []
     skipped = 0
@@ -721,12 +745,33 @@ def cmd_rent(args) -> int:
 
 
 def cmd_verify_crime(args) -> int:
+    cfg = config.load_config(args.config)
+    settings = dict(cfg.crime_web)
+    if args.provider is not None:
+        settings["provider"] = args.provider
+    if args.lookup_file is not None:
+        settings["file"] = str(Path(args.lookup_file))
+    if args.command is not None:
+        settings["command"] = args.command
+    if args.timeout is not None:
+        settings["timeout"] = args.timeout
+    if args.pi is not None:
+        settings["pi_path"] = args.pi
+    timeout = int(settings.get("timeout", 180))
     conn = store.connect(Path(args.db))
     states = _states(args.states)
     today = date.today()
     today_text = today.isoformat()
     candidates = _rent_candidates(
-        conn, states, args.wage, args.hours, args.rent_share, args.min_pop, args.top
+        conn,
+        states,
+        args.wage,
+        args.hours,
+        args.rent_share,
+        args.min_pop,
+        args.top,
+        weights=cfg.weights,
+        params=cfg.params,
     )
     selected = []
     skipped = 0
@@ -742,7 +787,7 @@ def cmd_verify_crime(args) -> int:
                 continue
         selected.append(place)
     total = len(selected)
-    plan = f"plan: {total} places, skipped {skipped}, timeout {args.timeout}s, workers 4"
+    plan = f"plan: {total} places, skipped {skipped}, timeout {timeout}s, workers 4"
     if args.dry_run:
         for place in selected:
             summary = crime_web.prompt_summary(
@@ -761,19 +806,25 @@ def cmd_verify_crime(args) -> int:
             f"crime web: fetched 0, failed 0, skipped {skipped}, ok 0, no_data 0"
         )
         return 0
-    if shutil.which(args.pi) is None:
-        raise RuntimeError(f"pi binary not found: {args.pi}")
+    provider = crime_web.build_provider(settings)
+    if provider.mode == "none":
+        print("crime web: provider is none")
+        return 0
+    if provider.mode == "file" and not provider.path.exists():
+        print(f"crime web: lookup file not found: {provider.path}")
+        return 0
+    if provider.mode == "pi" and shutil.which(provider.pi_path) is None:
+        raise RuntimeError(f"pi binary not found: {provider.pi_path}")
 
     def fetch(place):
         try:
-            result = crime_web.lookup_place(
+            result = provider.lookup(
+                place["geoid"],
                 place["name"],
                 place["state"],
                 args.year,
                 place.get("violent_rate"),
                 place.get("property_rate"),
-                pi_path=args.pi,
-                timeout=args.timeout,
             )
             return place, result, None
         except Exception as exc:
@@ -862,10 +913,13 @@ def cmd_refresh_crime(args) -> int:
 
 
 def cmd_rank(args) -> int:
+    cfg = config.load_config(args.config)
     conn = store.connect(Path(args.db))
     states = _states(args.states)
     places = [dict(r) for r in store.places(conn, states) if (r["population"] or 0) >= args.min_pop]
-    ranked = build_rank_rows(places, args.wage, args.hours, args.rent_share)
+    ranked = build_rank_rows(
+        places, args.wage, args.hours, args.rent_share, weights=cfg.weights, params=cfg.params
+    )
     rent_cap = score.rent_cap_for(args.wage, args.hours, args.rent_share)
     excluded = 0
     if args.exclude_zero_rent:
@@ -1009,6 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rank.add_argument("--min-pop", type=int, default=5000)
     p_rank.add_argument("--exclude-zero-rent", action="store_true")
     p_rank.add_argument("--db", default=str(DEFAULT_DB))
+    p_rank.add_argument("--config", default=None)
     p_rank.add_argument("--out", default=None)
     p_rank.set_defaults(func=cmd_rank)
 
@@ -1023,10 +1078,11 @@ def main(argv: list[str] | None = None) -> int:
     p_rent.add_argument("--refresh", action="store_true")
     p_rent.add_argument("--dry-run", action="store_true")
     p_rent.add_argument("--db", default=str(DEFAULT_DB))
+    p_rent.add_argument("--config", default=None)
     p_rent.set_defaults(func=cmd_rent)
 
     p_verify = sub.add_parser(
-        "verify-crime", help="verify violent crime rates for top places with pi web search"
+        "verify-crime", help="verify crime rates for top places with a lookup provider"
     )
     p_verify.add_argument("--states", required=True)
     p_verify.add_argument("--top", type=int, default=100)
@@ -1036,11 +1092,15 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument("--min-pop", type=int, default=5000)
     p_verify.add_argument("--year", type=int, default=2024)
     p_verify.add_argument("--max-age", type=int, default=30)
-    p_verify.add_argument("--timeout", type=int, default=180)
-    p_verify.add_argument("--pi", default="pi")
+    p_verify.add_argument("--timeout", type=int, default=None)
+    p_verify.add_argument("--provider", choices=("file", "command", "pi", "none"), default=None)
+    p_verify.add_argument("--lookup-file", default=None)
+    p_verify.add_argument("--command", default=None)
+    p_verify.add_argument("--pi", default=None)
     p_verify.add_argument("--refresh", action="store_true")
     p_verify.add_argument("--dry-run", action="store_true")
     p_verify.add_argument("--db", default=str(DEFAULT_DB))
+    p_verify.add_argument("--config", default=None)
     p_verify.set_defaults(func=cmd_verify_crime)
 
     p_refresh = sub.add_parser(

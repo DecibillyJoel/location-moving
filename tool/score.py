@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 
 DEFAULT_WEIGHTS = {
     "well_roundedness": 0.20,
@@ -51,6 +52,28 @@ DENSITY_ZERO_HIGH = 22000.0
 DEMOGRAPHICS_PART_WEIGHTS = {"age": 50, "density": 50}
 
 
+@dataclass(frozen=True)
+class ScoreParams:
+    """Tunable thresholds and targets for the scoring ramps."""
+
+    crime_rate_plateau: float = CRIME_RATE_PLATEAU
+    crime_rate_ceiling: float = CRIME_RATE_CEILING
+    property_crime_rate_plateau: float = PROPERTY_CRIME_RATE_PLATEAU
+    property_crime_rate_ceiling: float = PROPERTY_CRIME_RATE_CEILING
+    rent_zero_share: float = RENT_ZERO_SHARE
+    age_zero_low: float = AGE_ZERO_LOW
+    age_best_low: float = AGE_BEST_LOW
+    age_best_high: float = AGE_BEST_HIGH
+    age_zero_high: float = AGE_ZERO_HIGH
+    density_zero_low: float = DENSITY_ZERO_LOW
+    density_best_low: float = DENSITY_BEST_LOW
+    density_best_high: float = DENSITY_BEST_HIGH
+    density_zero_high: float = DENSITY_ZERO_HIGH
+    amenity_targets: dict[str, float] = field(
+        default_factory=lambda: dict(AMENITY_TARGETS)
+    )
+
+
 def clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, value))
 
@@ -63,17 +86,18 @@ def walkability_score(nat_walk_ind: float) -> float:
     return clamp((nat_walk_ind - 1) / 19 * 100)
 
 
-def age_score(median_age: float | None) -> float | None:
+def age_score(median_age: float | None, params: ScoreParams | None = None) -> float | None:
     """Return 100 from 33 to 40, 0 at 25 or less and 50 or more."""
     if median_age is None:
         return None
-    if median_age <= AGE_ZERO_LOW or median_age >= AGE_ZERO_HIGH:
+    p = params or ScoreParams()
+    if median_age <= p.age_zero_low or median_age >= p.age_zero_high:
         return 0.0
-    if median_age < AGE_BEST_LOW:
-        return clamp(100 * (median_age - AGE_ZERO_LOW) / (AGE_BEST_LOW - AGE_ZERO_LOW))
-    if median_age <= AGE_BEST_HIGH:
+    if median_age < p.age_best_low:
+        return clamp(100 * (median_age - p.age_zero_low) / (p.age_best_low - p.age_zero_low))
+    if median_age <= p.age_best_high:
         return 100.0
-    return clamp(100 * (AGE_ZERO_HIGH - median_age) / (AGE_ZERO_HIGH - AGE_BEST_HIGH))
+    return clamp(100 * (p.age_zero_high - median_age) / (p.age_zero_high - p.age_best_high))
 
 
 def population_density(population: float | None, land_area_sqmi: float | None) -> float | None:
@@ -83,26 +107,29 @@ def population_density(population: float | None, land_area_sqmi: float | None) -
     return population / land_area_sqmi
 
 
-def density_score(density: float | None) -> float | None:
+def density_score(density: float | None, params: ScoreParams | None = None) -> float | None:
     """Return 100 from 6000 to 15000 per sq mi, 0 at 3000 or less and 22000 or more."""
     if density is None:
         return None
-    if density <= DENSITY_ZERO_LOW or density >= DENSITY_ZERO_HIGH:
+    p = params or ScoreParams()
+    if density <= p.density_zero_low or density >= p.density_zero_high:
         return 0.0
-    if density < DENSITY_BEST_LOW:
-        return clamp(100 * (density - DENSITY_ZERO_LOW) / (DENSITY_BEST_LOW - DENSITY_ZERO_LOW))
-    if density <= DENSITY_BEST_HIGH:
+    if density < p.density_best_low:
+        return clamp(100 * (density - p.density_zero_low) / (p.density_best_low - p.density_zero_low))
+    if density <= p.density_best_high:
         return 100.0
-    return clamp(100 * (DENSITY_ZERO_HIGH - density) / (DENSITY_ZERO_HIGH - DENSITY_BEST_HIGH))
+    return clamp(100 * (p.density_zero_high - density) / (p.density_zero_high - p.density_best_high))
 
 
-def demographics_score(median_age: float | None, density: float | None) -> float | None:
+def demographics_score(
+    median_age: float | None, density: float | None, params: ScoreParams | None = None
+) -> float | None:
     """Equal-weight mean of the present age and density parts. None when both are None."""
     parts: dict[str, float] = {}
-    age = age_score(median_age)
+    age = age_score(median_age, params)
     if age is not None:
         parts["age"] = age
-    density_part = density_score(density)
+    density_part = density_score(density, params)
     if density_part is not None:
         parts["density"] = density_part
     if not parts:
@@ -111,24 +138,29 @@ def demographics_score(median_age: float | None, density: float | None) -> float
     return sum(parts[key] * DEMOGRAPHICS_PART_WEIGHTS[key] for key in parts) / total_weight
 
 
-def crime_score(rate_per_100k: float) -> float:
-    if rate_per_100k <= CRIME_RATE_PLATEAU:
+def crime_score(rate_per_100k: float, params: ScoreParams | None = None) -> float:
+    p = params or ScoreParams()
+    if rate_per_100k <= p.crime_rate_plateau:
         return 100.0
-    span = CRIME_RATE_CEILING - CRIME_RATE_PLATEAU
-    return clamp(100 * (CRIME_RATE_CEILING - rate_per_100k) / span)
+    span = p.crime_rate_ceiling - p.crime_rate_plateau
+    return clamp(100 * (p.crime_rate_ceiling - rate_per_100k) / span)
 
 
-def property_crime_score(rate_per_100k: float) -> float:
-    if rate_per_100k <= PROPERTY_CRIME_RATE_PLATEAU:
+def property_crime_score(rate_per_100k: float, params: ScoreParams | None = None) -> float:
+    p = params or ScoreParams()
+    if rate_per_100k <= p.property_crime_rate_plateau:
         return 100.0
-    span = PROPERTY_CRIME_RATE_CEILING - PROPERTY_CRIME_RATE_PLATEAU
-    return clamp(100 * (PROPERTY_CRIME_RATE_CEILING - rate_per_100k) / span)
+    span = p.property_crime_rate_ceiling - p.property_crime_rate_plateau
+    return clamp(100 * (p.property_crime_rate_ceiling - rate_per_100k) / span)
 
 
-def rent_score(rent: float, rent_cap: float, zero_rent: float | None = None) -> float:
+def rent_score(
+    rent: float, rent_cap: float, zero_rent: float | None = None, params: ScoreParams | None = None
+) -> float:
     """Return 100 at or below the rent cap and 0 at or above 50% of monthly wage."""
+    p = params or ScoreParams()
     if zero_rent is None:
-        zero_rent = rent_cap * RENT_ZERO_SHARE / 0.30
+        zero_rent = rent_cap * p.rent_zero_share / 0.30
     if zero_rent <= rent_cap:
         return 100.0 if rent <= rent_cap else 0.0
     return clamp(100 * (zero_rent - rent) / (zero_rent - rent_cap))
@@ -163,12 +195,16 @@ def internet_score(
     return sum(parts[key] * INTERNET_PART_WEIGHTS[key] for key in parts) / total_weight
 
 
-def amenity_score(counts: dict[str, int]) -> float:
+def amenity_score(counts: dict[str, int], params: ScoreParams | None = None) -> float:
     """Equal-weight mean of the twelve category sub-scores. Higher is better."""
+    p = params or ScoreParams()
+    targets = p.amenity_targets
+    if not targets:
+        return 0.0
     total = 0.0
-    for category, target in AMENITY_TARGETS.items():
+    for category, target in targets.items():
         total += min(1.0, (counts.get(category) or 0) / target) * 100
-    return total / len(AMENITY_TARGETS)
+    return total / len(targets)
 
 
 def _walk_minutes_score(meters: float | None, best_min: float, worst_min: float) -> float:

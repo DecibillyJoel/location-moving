@@ -275,3 +275,103 @@ class CrimeWebTests(unittest.TestCase):
         self.assertEqual(row["property_population"], 241780)
         self.assertEqual(row["property_source_url"], "https://p")
         self.assertNotIn("violent_rate_per_100k", row)
+
+
+class CrimeProviderTests(unittest.TestCase):
+    def test_file_provider_reads_json_by_geoid_and_year(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lookup.json"
+            path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "geoid": "4219576",
+                            "year": "2024",
+                            "violent_crimes": 984,
+                            "violent_population": 241780,
+                            "property_rate_per_100k": 1654.4,
+                            "violent_source_url": "https://x",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            provider = crime_web.FileProvider(path)
+            got = provider.lookup("4219576", "Dormont borough, Pennsylvania", "PA", 2024)
+            self.assertEqual(got["violent_rate_per_100k"], 407.0)
+            self.assertEqual(got["property_rate_per_100k"], 1654.4)
+            self.assertEqual(got["status"], "ok")
+            self.assertEqual(provider.lookup("1", "Nowhere town", "PA", 2024)["status"], "no_data")
+            self.assertEqual(
+                provider.lookup("4219576", "Dormont borough, Pennsylvania", "PA", 2023)["status"],
+                "no_data",
+            )
+
+    def test_file_provider_reads_csv_and_row_aliases(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lookup.csv"
+            path.write_text(
+                "geoid,year,rate_per_100k,population,source_name\n"
+                "4219576,2024,300,10000,Local PD\n",
+                encoding="utf-8",
+            )
+            provider = crime_web.FileProvider(path)
+            got = provider.lookup("4219576", "Dormont borough, Pennsylvania", "PA", 2024)
+            self.assertEqual(got["violent_rate_per_100k"], 300.0)
+            self.assertEqual(got["violent_population"], 10000)
+            self.assertEqual(got["violent_source_name"], "Local PD")
+
+    def test_file_provider_matches_name_and_state(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "lookup.json"
+            path.write_text(
+                json.dumps([{"name": "Dormont borough, Pennsylvania", "state": "PA", "year": 2024, "violent_rate_per_100k": 250}]),
+                encoding="utf-8",
+            )
+            provider = crime_web.FileProvider(path)
+            got = provider.lookup(None, "Dormont borough, Pennsylvania", "PA", 2024)
+            self.assertEqual(got["violent_rate_per_100k"], 250.0)
+
+    def test_command_provider_renders_template_and_parses_stdout(self):
+        import sys
+
+        script = (
+            "import json, sys\n"
+            "print(json.dumps({'violent_rate_per_100k': float(sys.argv[1]), "
+            "'violent_source_name': sys.argv[2]}))\n"
+        )
+        provider = crime_web.CommandProvider(
+            [sys.executable, "-c", script, "{fbi_violent}", "{geoid}"], timeout=10
+        )
+        got = provider.lookup("42", "Town", "PA", 2024, 300.0, None)
+        self.assertEqual(got["violent_rate_per_100k"], 300.0)
+        self.assertEqual(got["violent_source_name"], "42")
+
+    def test_command_provider_unknown_placeholder_raises(self):
+        provider = crime_web.CommandProvider(["echo", "{missing}"], timeout=10)
+        with self.assertRaises(RuntimeError):
+            provider.lookup("1", "Town", "PA", 2024)
+
+    def test_build_provider_modes(self):
+        from tool.providers import ProviderError
+
+        self.assertEqual(crime_web.build_provider({"provider": "none"}).mode, "none")
+        self.assertEqual(crime_web.build_provider({"provider": "file", "file": "/tmp/x.json"}).mode, "file")
+        command = crime_web.build_provider({"provider": "command", "command": ["echo", "x"]})
+        self.assertEqual(command.mode, "command")
+        self.assertEqual(crime_web.build_provider({"provider": "pi"}).mode, "pi")
+        with self.assertRaises(ProviderError):
+            crime_web.build_provider({"provider": "command"})
+        with self.assertRaises(ProviderError):
+            crime_web.build_provider({"provider": "unknown"})

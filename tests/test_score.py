@@ -90,6 +90,23 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(score.DEFAULT_WEIGHTS["commutability"], 0.05)
         self.assertEqual(score.DEFAULT_WEIGHTS["demographics"], 0.0125)
 
+    def test_disabled_metric_is_excluded_from_total_and_well_roundedness(self):
+        weights = dict(score.DEFAULT_WEIGHTS)
+        weights["crime"] = 0.0
+        scores = {key: 100.0 for key in weights if key != "well_roundedness"}
+        scores["crime"] = 0.0
+        scores["well_roundedness"] = 100.0
+        self.assertAlmostEqual(score.well_roundedness_score(scores, weights), 100.0)
+        expected = sum(scores[key] * weight for key, weight in weights.items() if weight > 0)
+        self.assertAlmostEqual(score.total_score(scores, weights), expected)
+        self.assertAlmostEqual(score.available_total(scores, weights), expected)
+
+    def test_total_score_ignores_disabled_missing_metric(self):
+        weights = dict(score.DEFAULT_WEIGHTS)
+        weights["crime"] = 0.0
+        got = score.available_total({"rent": 50.0}, weights)
+        self.assertAlmostEqual(got, 50.0 * weights["rent"])
+
     def test_well_roundedness_is_lowest_weighted_score(self):
         scores = {
             "walkability": 80,
