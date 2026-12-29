@@ -1,6 +1,6 @@
 #!/bin/bash -eu
 
-pip3 install --no-deps .
+export PYTHONPATH="${SRC}/location-moving${PYTHONPATH:+:${PYTHONPATH}}"
 
 for fuzzer in $(find "$SRC" -name '*_fuzzer.py'); do
   fuzzer_basename=$(basename -s .py "$fuzzer")
