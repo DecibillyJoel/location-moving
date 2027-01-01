@@ -9,6 +9,32 @@ from tool import states as state_meta
 from tool.sources import osm
 
 
+def _size(value: float) -> str:
+    return f"{value / (1024 * 1024):.1f} MB"
+
+
+def _rate(value: float) -> str:
+    if value >= 1024 * 1024:
+        return f"{value / (1024 * 1024):.1f} MB/s"
+    if value >= 1024:
+        return f"{value / 1024:.0f} KB/s"
+    return f"{value:.0f} B/s"
+
+
+def _progress(state: str):
+    def report(done: int, total: int | None, speed: float) -> None:
+        if total:
+            percent = min(100, int(100 * done / total))
+            print(
+                f"osm {state}: {_size(done)} of {_size(total)} "
+                f"({percent}%) {_rate(speed)}"
+            )
+        else:
+            print(f"osm {state}: {_size(done)} {_rate(speed)}")
+
+    return report
+
+
 def cmd_access(args) -> int:
     state_codes = state_meta.parse_states(args.states)
     osm_dir = Path(args.osm_dir)
@@ -22,7 +48,7 @@ def cmd_access(args) -> int:
                     f"{osm.BASE_URL}/{osm.SLUGS[state]}-latest.osm.pbf"
                 )
             try:
-                path = osm.ensure_extract(state, osm_dir)
+                path = osm.ensure_extract(state, osm_dir, progress=_progress(state))
             except Exception as exc:
                 print(f"warning: OSM extract skipped for {state}: {exc}")
                 continue
