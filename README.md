@@ -107,7 +107,7 @@ Signup pages:
 The tool downloads source data when you run a fetch command. It keeps generated data in ignored local paths.
 
 - `fetch` writes `data/places.sqlite`. It also writes `data/gazetteer.csv` and `data/list1_2023.xlsx` on first use.
-- `access` downloads `data/osm/<state>-latest.osm.pbf` when the file is absent.
+- `access` downloads `data/osm/<state>-latest.osm.pbf` when the file is absent. It shows progress and resumes a stalled transfer with an HTTP Range request.
 - `internet` downloads `data/ookla/<date>_performance_fixed_tiles.parquet` when the file is absent.
 - `rent` fetches Zillow listings through Apify and writes `data/places.sqlite`.
 - `verify-crime` writes lookup results to `data/places.sqlite`.

@@ -130,3 +130,159 @@ class OsmTests(unittest.TestCase):
             self.assertNotIn("https://", str(ctx.exception))
             self.assertTrue(response.closed)
             self.assertEqual(list(Path(d).iterdir()), [])
+
+
+class RawStream:
+    def __init__(self, chunks, error_after=None):
+        self.chunks = list(chunks)
+        self.error_after = error_after
+        self.calls = []
+
+    def read1(self, amt=None, decode_content=None):
+        self.calls.append((amt, decode_content))
+        if self.error_after is not None and len(self.calls) > self.error_after:
+            raise OSError("connection reset")
+        if not self.chunks:
+            return b""
+        return self.chunks.pop(0)
+
+
+class RawResponse:
+    def __init__(self, chunks, status=200, headers=None, error_after=None):
+        self.status_code = status
+        self.headers = headers or {}
+        self.raw = RawStream(chunks, error_after=error_after)
+        self.closed = False
+
+    def raise_for_status(self):
+        return None
+
+    def close(self):
+        self.closed = True
+
+
+class OsmDownloadTests(unittest.TestCase):
+    def test_download_extract_reads_partial_chunks_and_reports_progress(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            response = RawResponse(
+                [b"abc", b"def"], headers={"Content-Length": "6"}
+            )
+            calls = []
+            reports = []
+
+            def http(url, **kwargs):
+                calls.append(kwargs)
+                return response
+
+            with mock.patch.object(osm, "PROGRESS_INTERVAL", 0):
+                path = osm.download_extract(
+                    "DE",
+                    Path(d),
+                    http=http,
+                    progress=lambda done, total, speed: reports.append((done, total)),
+                )
+            self.assertEqual(path.read_bytes(), b"abcdef")
+            self.assertEqual(response.raw.calls[0], (osm.CHUNK_SIZE, True))
+            self.assertTrue(response.closed)
+            self.assertEqual(calls[0]["timeout"], (osm.CONNECT_TIMEOUT, osm.READ_TIMEOUT))
+            self.assertNotIn("headers", calls[0])
+            self.assertEqual(reports[0], (0, 6))
+            self.assertIn((3, 6), reports)
+            self.assertEqual(reports[-1], (6, 6))
+
+    def test_download_extract_resumes_with_range_after_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            responses = [
+                RawResponse(
+                    [b"abc"], headers={"Content-Length": "6"}, error_after=1
+                ),
+                RawResponse(
+                    [b"def"],
+                    status=206,
+                    headers={"Content-Range": "bytes 3-5/6"},
+                ),
+            ]
+            calls = []
+
+            def http(url, **kwargs):
+                calls.append(kwargs)
+                return responses[len(calls) - 1]
+
+            path = osm.download_extract(
+                "DE", Path(d), http=http, sleep=lambda _seconds: None
+            )
+            self.assertEqual(path.read_bytes(), b"abcdef")
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("headers", calls[0])
+            self.assertEqual(calls[1]["headers"], {"Range": "bytes=3-"})
+            self.assertTrue(all(response.closed for response in responses))
+
+    def test_download_extract_restarts_when_server_ignores_range(self):
+        with tempfile.TemporaryDirectory() as d:
+            responses = [
+                RawResponse(
+                    [b"abc"], headers={"Content-Length": "6"}, error_after=1
+                ),
+                RawResponse([b"abcdef"], headers={"Content-Length": "6"}),
+            ]
+            calls = []
+
+            def http(url, **kwargs):
+                calls.append(kwargs)
+                return responses[len(calls) - 1]
+
+            path = osm.download_extract(
+                "DE", Path(d), http=http, sleep=lambda _seconds: None
+            )
+            self.assertEqual(path.read_bytes(), b"abcdef")
+            self.assertEqual(calls[1]["headers"], {"Range": "bytes=3-"})
+
+    def test_download_extract_restarts_after_range_not_satisfiable(self):
+        with tempfile.TemporaryDirectory() as d:
+            responses = [
+                RawResponse(
+                    [b"abc"], headers={"Content-Length": "6"}, error_after=1
+                ),
+                RawResponse([], status=416),
+                RawResponse([b"abcdef"], headers={"Content-Length": "6"}),
+            ]
+            calls = []
+
+            def http(url, **kwargs):
+                calls.append(kwargs)
+                return responses[len(calls) - 1]
+
+            path = osm.download_extract(
+                "DE", Path(d), http=http, sleep=lambda _seconds: None
+            )
+            self.assertEqual(path.read_bytes(), b"abcdef")
+            self.assertEqual(len(calls), 3)
+            self.assertNotIn("headers", calls[2])
+
+    def test_download_extract_aborts_slow_stall_and_cleans_up(self):
+        import time
+        from unittest import mock
+
+        class TrickleResponse(RawResponse):
+            def __init__(self):
+                super().__init__([], headers={"Content-Length": "100000"})
+
+            def read1(self, amt=None, decode_content=None):
+                time.sleep(0.01)
+                return b"x"
+
+        response = TrickleResponse()
+        response.raw = response
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(osm, "DOWNLOAD_ATTEMPTS", 1), mock.patch.object(
+                osm, "STALL_WINDOW", 0.03
+            ), mock.patch.object(osm, "MIN_PROGRESS_BYTES", 1024):
+                with self.assertRaises(RuntimeError) as ctx:
+                    osm.download_extract(
+                        "DE", Path(d), http=lambda url, **kwargs: response
+                    )
+            self.assertIn("stalled", str(ctx.exception))
+            self.assertTrue(response.closed)
+            self.assertEqual(list(Path(d).iterdir()), [])
